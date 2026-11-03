@@ -1,0 +1,77 @@
+# OCR engine pool (PaddleOCR + Tesseract kaz fallback) — тот же образ, что в Compose.
+# Масштабируется парой к worker-ocr: replicas(ocr) >= ceil(workers/2) — см. runbook scale.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-ocr
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ocr
+spec:
+  replicas: {{ .Values.ocr.replicas }}
+  selector:
+    matchLabels: { app.kubernetes.io/component: ocr }
+  template:
+    metadata:
+      labels:
+        {{- include "docarchive.labels" . | nindent 4 }}
+        app.kubernetes.io/component: ocr
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: ocr
+          image: {{ include "docarchive.image" (dict "Values" .Values "image" .Values.ocr.image) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          ports: [{ containerPort: 8866, name: http }]
+          env:
+            - name: MODELS_DIR
+              value: /models
+          volumeMounts:
+            - { name: models, mountPath: /models, readOnly: true }
+          livenessProbe:
+            httpGet: { path: /health, port: 8866 }
+            initialDelaySeconds: 60
+            periodSeconds: 15
+          readinessProbe:
+            httpGet: { path: /health, port: 8866 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: {{ .Values.ocr.resources.requests.cpu | quote }}
+              memory: {{ .Values.ocr.resources.requests.memory | quote }}
+            limits:
+              cpu: {{ .Values.ocr.resources.limits.cpu | quote }}
+              memory: {{ .Values.ocr.resources.limits.memory | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false  # модели распаковываются в scratch при старте
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: models
+          persistentVolumeClaim: { claimName: {{ .Release.Name }}-models }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ocr
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/component: ocr }
+  ports: [{ port: 8866, name: http }]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-models
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- include "docarchive.storageClass" . | nindent 2 }}
+  resources:
+    requests: { storage: {{ .Values.vllm.storage | quote }} }

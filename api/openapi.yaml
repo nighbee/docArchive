@@ -1,0 +1,1165 @@
+openapi: 3.1.0
+info:
+  title: DocArchive AI API
+  version: 1.0.0
+  description: OCR + LLM обработка документных архивов, on-prem.
+servers:
+  - url: https://{host}/api/v1
+    variables:
+      host: { default: docai.local }
+security:
+  - bearerAuth: []
+  - apiKeyAuth: []
+tags:
+  - { name: auth }
+  - { name: batches }
+  - { name: documents }
+  - { name: review }
+  - { name: cases }
+  - { name: exports }
+  - { name: admin }
+  - { name: events }
+
+paths:
+  /auth/login:
+    post:
+      tags: [auth]
+      security: []
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: OK, refresh-cookie установлен
+          headers: { Set-Cookie: { schema: { type: string } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '423': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      security: [{ refreshCookie: [] }]
+      operationId: refreshToken
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      responses:
+        '204': { description: Сессия завершена }
+
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+
+  /batches:
+    get:
+      tags: [batches]
+      operationId: listBatches
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/BatchStatus' } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - properties: { items: { type: array, items: { $ref: '#/components/schemas/Batch' } } }
+    post:
+      tags: [batches]
+      operationId: createBatch
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateBatchRequest' }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Batch' }
+
+  /batches/{batch_id}:
+    parameters: [{ $ref: '#/components/parameters/BatchId' }]
+    get:
+      tags: [batches]
+      operationId: getBatch
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Batch' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /batches/{batch_id}/uploads:
+    parameters: [{ $ref: '#/components/parameters/BatchId' }]
+    post:
+      tags: [batches]
+      operationId: requestUploads
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/UploadFile' } }
+      responses:
+        '200':
+          description: Presigned URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { uploads: { type: array, items: { $ref: '#/components/schemas/UploadTicket' } } }
+
+  /batches/{batch_id}/uploads/complete:
+    parameters: [{ $ref: '#/components/parameters/BatchId' }]
+    post:
+      tags: [batches]
+      operationId: completeUploads
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upload_ids]
+              properties:
+                upload_ids: { type: array, items: { type: string } }
+                close_batch: { type: boolean, default: false }
+      responses:
+        '202':
+          description: Принято в обработку
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadCompleteResponse' }
+
+  /batches/{batch_id}/files:
+    parameters: [{ $ref: '#/components/parameters/BatchId' }]
+    post:
+      tags: [batches]
+      operationId: uploadFilesMultipart
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: array, items: { type: string, format: binary } }
+                path: { type: array, items: { type: string } }
+      responses:
+        '202':
+          description: Принято
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadCompleteResponse' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/Problem' }
+
+  /batches/{batch_id}/registry-import:
+    parameters: [{ $ref: '#/components/parameters/BatchId' }]
+    post:
+      tags: [batches]
+      operationId: importRegistry
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, mapping]
+              properties:
+                file: { type: string, format: binary }
+                mapping: { $ref: '#/components/schemas/RegistryMapping' }
+      responses:
+        '202':
+          description: Импорт поставлен
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  import_id: { type: string }
+                  rows_total: { type: integer }
+                  status: { type: string, enum: [queued, running, done, failed] }
+
+  /documents:
+    get:
+      tags: [documents]
+      operationId: listDocuments
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { name: batch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: case_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, description: через запятую, schema: { type: string } }
+        - { name: doc_type, in: query, schema: { $ref: '#/components/schemas/DocType' } }
+        - { name: min_confidence, in: query, schema: { type: number } }
+        - { name: max_confidence, in: query, schema: { type: number } }
+        - { name: sort, in: query, schema: { type: string, enum: [created_at, -created_at, overall_confidence, -overall_confidence] } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - properties: { items: { type: array, items: { $ref: '#/components/schemas/DocumentSummary' } } }
+
+  /documents/{document_id}:
+    parameters: [{ $ref: '#/components/parameters/DocumentId' }]
+    get:
+      tags: [documents]
+      operationId: getDocument
+      responses:
+        '200':
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [documents]
+      operationId: updateDocument
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                doc_type: { $ref: '#/components/schemas/DocType' }
+                case_id: { type: [string, 'null'], format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+        '412': { $ref: '#/components/responses/Problem' }
+
+  /documents/{document_id}/pages/{page_no}:
+    parameters:
+      - { $ref: '#/components/parameters/DocumentId' }
+      - { name: page_no, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [documents]
+      operationId: getPage
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentPage' }
+
+  /documents/{document_id}/extraction:
+    parameters: [{ $ref: '#/components/parameters/DocumentId' }]
+    get:
+      tags: [documents]
+      operationId: getExtraction
+      responses:
+        '200':
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Extraction' }
+
+  /documents/{document_id}/reprocess:
+    parameters: [{ $ref: '#/components/parameters/DocumentId' }]
+    post:
+      tags: [documents]
+      operationId: reprocessDocument
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from_step]
+              properties:
+                from_step: { type: string, enum: [preprocess, ocr, classify, extract] }
+                schema_id: { type: [string, 'null'], format: uuid }
+                reason: { type: string }
+      responses:
+        '202':
+          description: Поставлено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  document_id: { type: string, format: uuid }
+                  status: { $ref: '#/components/schemas/DocumentStatus' }
+                  job_id: { type: integer, format: int64 }
+
+  /review-tasks:
+    get:
+      tags: [review]
+      operationId: listReviewTasks
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { name: status, in: query, schema: { type: string, enum: [open, claimed, done] } }
+        - { name: assignee, in: query, description: me или uuid, schema: { type: string } }
+        - { name: batch_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/ReviewTask' } }
+                      counts: { type: object, properties: { open: { type: integer }, claimed: { type: integer } } }
+
+  /review-tasks/{task_id}/claim:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    post:
+      tags: [review]
+      operationId: claimReviewTask
+      responses:
+        '200':
+          description: Задача закреплена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewTask' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /review-tasks/{task_id}/approve:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    post:
+      tags: [review]
+      operationId: approveReviewTask
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                missing_ok: { type: array, items: { type: string } }
+                comment: { type: [string, 'null'] }
+      responses:
+        '200':
+          description: Подтверждено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task_id: { type: string, format: uuid }
+                  status: { type: string, enum: [done] }
+                  extraction_status: { type: string }
+                  document_status: { $ref: '#/components/schemas/DocumentStatus' }
+                  case_id: { type: string, format: uuid }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /review-tasks/{task_id}/release:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    post:
+      tags: [review]
+      operationId: releaseReviewTask
+      responses:
+        '200':
+          description: Возвращено в очередь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewTask' }
+
+  /extractions/{extraction_id}/fields:
+    parameters:
+      - { name: extraction_id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { $ref: '#/components/parameters/IfMatch' }
+    patch:
+      tags: [review]
+      operationId: correctFields
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FieldCorrectionRequest' }
+      responses:
+        '200':
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Extraction' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+
+  /cases:
+    get:
+      tags: [cases]
+      operationId: listCases
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { name: outcome, in: query, schema: { $ref: '#/components/schemas/Outcome' } }
+        - { name: circumstance, in: query, schema: { type: string } }
+        - { name: applicant_bin, in: query, schema: { type: string, pattern: '^[0-9]{12}$' } }
+        - { name: counterparty_bin, in: query, schema: { type: string, pattern: '^[0-9]{12}$' } }
+        - { name: counterparty, in: query, schema: { type: string } }
+        - { name: filed_from, in: query, schema: { type: string, format: date } }
+        - { name: filed_to, in: query, schema: { type: string, format: date } }
+        - { name: has_missing_fields, in: query, schema: { type: boolean } }
+        - { name: sort, in: query, schema: { type: string, enum: [filed_at, -filed_at, case_number] } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - properties: { items: { type: array, items: { $ref: '#/components/schemas/CaseSummary' } } }
+
+  /cases/{case_id}:
+    parameters: [{ name: case_id, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      tags: [cases]
+      operationId: getCase
+      responses:
+        '200':
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Case' }
+    patch:
+      tags: [cases]
+      operationId: updateCase
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FieldCorrectionRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Case' }
+
+  /search:
+    get:
+      tags: [cases]
+      operationId: search
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2 } }
+        - { name: scope, in: query, schema: { type: string, enum: [cases, pages, all], default: all } }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/SearchHit' } }
+                      total_estimate: { type: integer }
+
+  /exports:
+    post:
+      tags: [exports]
+      operationId: createExport
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [format]
+              properties:
+                format: { type: string, enum: [xlsx, csv] }
+                filters: { type: object, additionalProperties: true }
+                columns: { type: array, items: { type: string } }
+                include_source_links: { type: boolean, default: false }
+      responses:
+        '202':
+          description: Поставлено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Export' }
+
+  /exports/{export_id}:
+    parameters: [{ name: export_id, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [exports]
+      operationId: getExport
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Export' }
+
+  /stats/summary:
+    get:
+      tags: [cases]
+      operationId: getStatsSummary
+      parameters:
+        - { name: filed_from, in: query, schema: { type: string, format: date } }
+        - { name: filed_to, in: query, schema: { type: string, format: date } }
+        - { name: group_by, in: query, schema: { type: string, enum: [month, quarter, year], default: year } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StatsSummary' }
+
+  /schemas:
+    get:
+      tags: [admin]
+      operationId: listSchemas
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/ExtractionSchema' } }
+    post:
+      tags: [admin]
+      operationId: createSchema
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExtractionSchemaInput' }
+      responses:
+        '201':
+          description: Создана версия
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExtractionSchema' }
+
+  /schemas/{schema_id}/activate:
+    parameters: [{ name: schema_id, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      tags: [admin]
+      operationId: activateSchema
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { reprocess: { type: string, enum: [none, missing_only, all], default: none } }
+      responses:
+        '202':
+          description: Активирована
+          content:
+            application/json:
+              schema: { type: object, properties: { jobs_queued: { type: integer } } }
+
+  /users:
+    get:
+      tags: [admin]
+      operationId: listUsers
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/User' } }
+    post:
+      tags: [admin]
+      operationId: createUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateUserRequest' }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+
+  /users/{user_id}:
+    parameters: [{ name: user_id, in: path, required: true, schema: { type: string, format: uuid } }]
+    patch:
+      tags: [admin]
+      operationId: updateUser
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { $ref: '#/components/schemas/Role' }
+                status: { type: string, enum: [active, blocked] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+
+  /api-keys:
+    post:
+      tags: [admin]
+      operationId: createApiKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateApiKeyRequest' }
+      responses:
+        '201':
+          description: Ключ выпущен (показывается один раз)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyCreated' }
+
+  /api-keys/{key_id}:
+    parameters: [{ name: key_id, in: path, required: true, schema: { type: string } }]
+    delete:
+      tags: [admin]
+      operationId: revokeApiKey
+      responses:
+        '204': { description: Отозван }
+
+  /audit-log:
+    get:
+      tags: [admin]
+      operationId: listAuditLog
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: entity, in: query, schema: { type: string } }
+        - { name: entity_id, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - properties: { items: { type: array, items: { $ref: '#/components/schemas/AuditEntry' } } }
+
+  /events/ticket:
+    post:
+      tags: [events]
+      operationId: createEventTicket
+      responses:
+        '201':
+          description: Одноразовый билет на 30 сек
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket: { type: string }
+                  expires_at: { type: string, format: date-time }
+
+  /events:
+    get:
+      tags: [events]
+      security: []
+      operationId: streamEvents
+      parameters:
+        - { name: ticket, in: query, required: true, schema: { type: string } }
+        - { name: Last-Event-ID, in: header, schema: { type: string } }
+      responses:
+        '200':
+          description: Поток Server-Sent Events
+          content:
+            text/event-stream: { schema: { type: string } }
+
+  /webhooks:
+    get:
+      tags: [events]
+      operationId: listWebhooks
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Webhook' } }
+    post:
+      tags: [events]
+      operationId: createWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events, secret]
+              properties:
+                url: { type: string, format: uri }
+                events: { type: array, items: { $ref: '#/components/schemas/EventType' } }
+                secret: { type: string, minLength: 16 }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Webhook' }
+
+  /webhooks/{webhook_id}:
+    parameters: [{ name: webhook_id, in: path, required: true, schema: { type: string } }]
+    delete:
+      tags: [events]
+      operationId: deleteWebhook
+      responses:
+        '204': { description: Удалён }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    apiKeyAuth: { type: apiKey, in: header, name: Authorization, description: 'ApiKey <key>' }
+    refreshCookie: { type: apiKey, in: cookie, name: refresh_token }
+
+  parameters:
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+    Cursor: { name: cursor, in: query, schema: { type: string } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, schema: { type: string, format: uuid } }
+    IfMatch: { name: If-Match, in: header, required: true, schema: { type: string } }
+    BatchId: { name: batch_id, in: path, required: true, schema: { type: string, format: uuid } }
+    DocumentId: { name: document_id, in: path, required: true, schema: { type: string, format: uuid } }
+    TaskId: { name: task_id, in: path, required: true, schema: { type: string, format: uuid } }
+
+  responses:
+    Problem:
+      description: Ошибка (RFC 9457)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      required: [status, code, title]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string }
+        detail: { type: string }
+        request_id: { type: string }
+        details: { type: object, additionalProperties: true }
+        errors:
+          type: array
+          items:
+            type: object
+            properties: { field: { type: string }, code: { type: string }, message: { type: string } }
+
+    Page:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: {} }
+        next_cursor: { type: [string, 'null'] }
+
+    Role: { type: string, enum: [operator, analyst, manager, admin] }
+    DocType: { type: string, enum: [contract, application, conclusion, correspondence, other] }
+    DocumentStatus: { type: string, enum: [uploaded, ocr_done, classified, extracted, in_review, approved, indexed, failed] }
+    BatchStatus: { type: string, enum: [open, processing, completed, completed_with_errors] }
+    Outcome: { type: string, enum: [recognized, rejected, not_considered, other] }
+    FieldStatus: { type: string, enum: [extracted, low_confidence, missing, corrected, confirmed] }
+    EventType: { type: string, enum: [document.status_changed, review_task.created, case.indexed, batch.completed, export.ready] }
+
+    LoginRequest:
+      type: object
+      required: [login, password]
+      properties:
+        login: { type: string }
+        password: { type: string, format: password }
+        provider: { type: string, enum: [local, ldap], default: local }
+
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer }
+        user: { $ref: '#/components/schemas/User' }
+
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        login: { type: string }
+        full_name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        scopes: { type: array, items: { type: string } }
+        provider: { type: string, enum: [local, ldap] }
+        status: { type: string, enum: [active, blocked] }
+        last_login_at: { type: [string, 'null'], format: date-time }
+
+    CreateUserRequest:
+      type: object
+      required: [login, full_name, role, provider]
+      properties:
+        login: { type: string }
+        full_name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        provider: { type: string, enum: [local, ldap] }
+        temporary_password: { type: boolean, default: true }
+
+    CreateApiKeyRequest:
+      type: object
+      required: [name, scopes]
+      properties:
+        name: { type: string }
+        scopes: { type: array, items: { type: string } }
+        expires_at: { type: string, format: date-time }
+        allowed_ips: { type: array, items: { type: string } }
+
+    ApiKeyCreated:
+      type: object
+      properties:
+        id: { type: string }
+        key: { type: string, description: показывается один раз }
+        prefix: { type: string }
+        scopes: { type: array, items: { type: string } }
+        expires_at: { type: string, format: date-time }
+
+    CreateBatchRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 200 }
+        schema_id: { type: string, format: uuid }
+        grouping: { type: string, enum: [one_file_one_doc, by_folder], default: one_file_one_doc }
+        tags: { type: array, items: { type: string } }
+
+    Batch:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { $ref: '#/components/schemas/BatchStatus' }
+        schema_id: { type: string, format: uuid }
+        progress:
+          type: object
+          properties:
+            documents_total: { type: integer }
+            by_status: { type: object, additionalProperties: { type: integer } }
+        created_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    UploadFile:
+      type: object
+      required: [client_ref, filename, size, content_type, sha256]
+      properties:
+        client_ref: { type: string }
+        filename: { type: string }
+        size: { type: integer, maximum: 209715200 }
+        content_type: { type: string, enum: [application/pdf, image/jpeg, image/png, image/tiff] }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+    UploadTicket:
+      type: object
+      properties:
+        client_ref: { type: string }
+        upload_id: { type: string }
+        method: { type: string, enum: [PUT] }
+        url: { type: string, format: uri }
+        headers: { type: object, additionalProperties: { type: string } }
+        expires_at: { type: string, format: date-time }
+        duplicate_of: { type: string, format: uuid }
+
+    UploadCompleteResponse:
+      type: object
+      properties:
+        accepted: { type: integer }
+        rejected:
+          type: array
+          items: { type: object, properties: { upload_id: { type: string }, code: { type: string } } }
+        documents_created: { type: integer }
+        batch: { $ref: '#/components/schemas/Batch' }
+
+    RegistryMapping:
+      type: object
+      required: [columns]
+      properties:
+        sheet: { type: string }
+        header_row: { type: integer, default: 1 }
+        columns: { type: object, additionalProperties: { type: string } }
+
+    DocumentSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        batch_id: { type: string, format: uuid }
+        case_id: { type: [string, 'null'], format: uuid }
+        title: { type: string }
+        doc_type: { $ref: '#/components/schemas/DocType' }
+        status: { $ref: '#/components/schemas/DocumentStatus' }
+        page_count: { type: integer }
+        overall_confidence: { type: [number, 'null'] }
+        created_at: { type: string, format: date-time }
+
+    Document:
+      allOf:
+        - $ref: '#/components/schemas/DocumentSummary'
+        - type: object
+          properties:
+            doc_type_confidence: { type: number }
+            sha256: { type: string }
+            files:
+              type: array
+              items:
+                type: object
+                properties: { filename: { type: string }, size: { type: integer }, download_url: { type: string, format: uri } }
+            pipeline:
+              type: array
+              items:
+                type: object
+                properties:
+                  step: { type: string, enum: [preprocess, ocr, classify, extract] }
+                  status: { type: string, enum: [queued, running, done, failed] }
+                  finished_at: { type: [string, 'null'], format: date-time }
+                  error: { type: [string, 'null'] }
+            review_task_id: { type: [string, 'null'], format: uuid }
+
+    DocumentPage:
+      type: object
+      properties:
+        page_no: { type: integer }
+        image_url: { type: string, format: uri }
+        width: { type: integer }
+        height: { type: integer }
+        ocr_confidence: { type: number }
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              text: { type: string }
+              bbox: { type: array, items: { type: integer }, minItems: 4, maxItems: 4 }
+              confidence: { type: number }
+
+    FieldSource:
+      type: [object, 'null']
+      properties:
+        page_no: { type: integer }
+        line_ids: { type: array, items: { type: string } }
+        quote: { type: string }
+
+    FieldValue:
+      type: object
+      properties:
+        value: {}
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        status: { $ref: '#/components/schemas/FieldStatus' }
+        source: { $ref: '#/components/schemas/FieldSource' }
+
+    Extraction:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        schema:
+          type: object
+          properties: { id: { type: string, format: uuid }, name: { type: string }, version: { type: integer } }
+        model: { type: string }
+        overall_confidence: { type: number }
+        status: { type: string, enum: [pending_review, approved, auto_approved] }
+        fields: { type: object, additionalProperties: { $ref: '#/components/schemas/FieldValue' } }
+        created_at: { type: string, format: date-time }
+
+    FieldCorrectionRequest:
+      type: object
+      required: [fields]
+      properties:
+        fields:
+          type: object
+          additionalProperties:
+            type: object
+            required: [value]
+            properties:
+              value: {}
+              source:
+                type: object
+                properties: { page_no: { type: integer }, line_ids: { type: array, items: { type: string } } }
+        comment: { type: [string, 'null'] }
+
+    ReviewTask:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        extraction_id: { type: string, format: uuid }
+        reasons: { type: array, items: { type: string } }
+        status: { type: string, enum: [open, claimed, done] }
+        assignee_id: { type: [string, 'null'], format: uuid }
+        lease_expires_at: { type: [string, 'null'], format: date-time }
+        overall_confidence: { type: number }
+        created_at: { type: string, format: date-time }
+
+    Organization:
+      type: object
+      properties:
+        name: { type: string }
+        bin: { type: [string, 'null'], pattern: '^[0-9]{12}$' }
+
+    CaseSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        case_number: { type: string }
+        filed_at: { type: string, format: date }
+        applicant: { $ref: '#/components/schemas/Organization' }
+        counterparty: { $ref: '#/components/schemas/Organization' }
+        contract:
+          type: object
+          properties: { number: { type: string }, date: { type: string, format: date }, subject: { type: string } }
+        circumstance: { type: string }
+        outcome: { $ref: '#/components/schemas/Outcome' }
+        documents_count: { type: integer }
+        completeness: { type: number, minimum: 0, maximum: 1 }
+
+    Case:
+      allOf:
+        - $ref: '#/components/schemas/CaseSummary'
+        - type: object
+          properties:
+            fields:
+              type: object
+              additionalProperties:
+                type: object
+                properties:
+                  value: {}
+                  source_document_id: { type: string, format: uuid }
+                  page_no: { type: integer }
+                  status: { $ref: '#/components/schemas/FieldStatus' }
+            documents: { type: array, items: { $ref: '#/components/schemas/DocumentSummary' } }
+            updated_at: { type: string, format: date-time }
+
+    SearchHit:
+      type: object
+      properties:
+        type: { type: string, enum: [case, page] }
+        case_id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        page_no: { type: integer }
+        score: { type: number }
+        highlight: { type: string }
+
+    Export:
+      type: object
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [queued, running, ready, failed] }
+        rows: { type: integer }
+        download_url: { type: [string, 'null'], format: uri }
+        expires_at: { type: [string, 'null'], format: date-time }
+
+    StatsSummary:
+      type: object
+      properties:
+        period:
+          type: object
+          properties: { from: { type: string, format: date }, to: { type: string, format: date } }
+        totals: { type: object, additionalProperties: { type: integer } }
+        by_period: { type: array, items: { type: object, additionalProperties: true } }
+        top_counterparties:
+          type: array
+          items: { type: object, properties: { name: { type: string }, cases: { type: integer } } }
+        top_circumstances:
+          type: array
+          items: { type: object, properties: { circumstance: { type: string }, cases: { type: integer } } }
+        pipeline: { type: object, additionalProperties: { type: integer } }
+
+    ExtractionSchemaInput:
+      type: object
+      required: [name, json_schema]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        doc_types: { type: array, items: { $ref: '#/components/schemas/DocType' } }
+        confidence_threshold: { type: number, minimum: 0, maximum: 1, default: 0.85 }
+        required_fields: { type: array, items: { type: string } }
+        json_schema: { type: object, additionalProperties: true }
+        field_hints: { type: object, additionalProperties: { type: string } }
+
+    ExtractionSchema:
+      allOf:
+        - $ref: '#/components/schemas/ExtractionSchemaInput'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            version: { type: integer }
+            is_active: { type: boolean }
+            created_at: { type: string, format: date-time }
+
+    AuditEntry:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        actor:
+          type: object
+          properties: { id: { type: string, format: uuid }, login: { type: string } }
+        action: { type: string }
+        entity: { type: string }
+        entity_id: { type: string }
+        diff: { type: object, additionalProperties: true }
+        ip: { type: string }
+
+    Webhook:
+      type: object
+      properties:
+        id: { type: string }
+        url: { type: string, format: uri }
+        events: { type: array, items: { $ref: '#/components/schemas/EventType' } }
+        created_at: { type: string, format: date-time }
+        last_delivery_status: { type: [integer, 'null'] }

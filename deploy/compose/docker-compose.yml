@@ -1,0 +1,128 @@
+# Local development stack. Default services are the infrastructure the Go
+# processes need; run the app itself on the host with `task dev` (hot reload).
+#
+# Profiles:
+#   app            api + workers + scheduler as containers (smoke tests, demo)
+#   llm            Ollama for a real local model instead of devmock
+#   cache          Redis (SSE fan-out / rate limit with >1 API replica)
+#   observability  Prometheus + Grafana
+name: docarchive
+
+x-app: &app
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile
+    target: runtime
+  image: docarchive:dev
+  env_file:
+    - path: ../../.env
+      required: false
+  environment:
+    DATABASE_URL: postgres://docarchive:docarchive@postgres:5432/docarchive?sslmode=disable
+    S3_ENDPOINT: minio:9000
+    OCR_BASE_URL: http://devmock:8090
+    LLM_BASE_URL: http://devmock:8090/v1
+  depends_on:
+    postgres: { condition: service_healthy }
+    minio-init: { condition: service_completed_successfully }
+  profiles: [app]
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: docarchive
+      POSTGRES_PASSWORD: docarchive
+      POSTGRES_DB: docarchive
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docarchive -d docarchive"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: docarchive
+      MINIO_ROOT_PASSWORD: docarchive-dev-secret
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # web console
+    volumes: [miniodata:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio: { condition: service_healthy }
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 docarchive docarchive-dev-secret &&
+      mc mb --ignore-existing local/docarchive"
+    restart: "no"
+
+  devmock:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      target: devmock
+    image: docarchive-devmock:dev
+    ports: ["8090:8090"]
+
+  api:
+    <<: *app
+    command: ["api"]
+    ports: ["8080:8080"]
+
+  worker-ocr:
+    <<: *app
+    command: ["worker-ocr"]
+
+  worker-llm:
+    <<: *app
+    command: ["worker-llm"]
+
+  scheduler:
+    <<: *app
+    command: ["scheduler"]
+
+  ollama:
+    image: ollama/ollama:latest
+    ports: ["11434:11434"]
+    volumes: [ollama:/root/.ollama]
+    profiles: [llm]
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    profiles: [cache]
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes: [./prometheus.yml:/etc/prometheus/prometheus.yml:ro]
+    ports: ["9090:9090"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    profiles: [observability]
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    ports: ["3000:3000"]
+    volumes: [grafana:/var/lib/grafana]
+    profiles: [observability]
+
+volumes:
+  pgdata:
+  miniodata:
+  ollama:
+  grafana:

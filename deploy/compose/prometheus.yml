@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # The API runs on the host during `task dev`. /metrics is not implemented yet
+  # (see "Наблюдаемость" in the spec); this target goes green once it is.
+  - job_name: docarchive-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8080"]

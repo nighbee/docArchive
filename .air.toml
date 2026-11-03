@@ -1,0 +1,20 @@
+# Hot reload for `task dev`. The build command and binary path are passed by
+# Taskfile so the .exe suffix is right on Windows.
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  args_bin = ["all"]
+  include_ext = ["go", "sql"]
+  exclude_dir = ["tmp", "bin", "web", "docs", "deploy", "test", "eval", "tools"]
+  exclude_regex = ["_test\\.go$"]
+  delay = 300
+  kill_delay = "2s"
+  send_interrupt = true
+  stop_on_error = true
+
+[log]
+  main_only = true
+
+[misc]
+  clean_on_exit = true

@@ -1,0 +1,150 @@
+# Task runner (https://taskfile.dev), cross-platform so it works on Windows without make.
+# No global install needed:  go tool -modfile=tools/go.mod task <name>
+# Or install once:           go install github.com/go-task/task/v3/cmd/task@latest
+version: "3"
+
+dotenv: [".env"]
+
+vars:
+  TOOL: go tool -modfile=tools/go.mod
+  COMPOSE: docker compose -f deploy/compose/docker-compose.yml
+  BIN: bin/docarchive{{exeExt}}
+  MIGRATIONS: migrations
+
+tasks:
+  default:
+    cmds: [task --list]
+    silent: true
+
+  setup:
+    desc: First-time setup — create .env, download modules and tools
+    cmds:
+      - cmd: '{{if eq OS "windows"}}powershell -NoProfile -Command "if (-not (Test-Path .env)) {{"{{"}} Copy-Item .env.example .env {{"}}"}}"{{else}}[ -f .env ] || cp .env.example .env{{end}}'
+      - go mod download
+      - go mod download -modfile=tools/go.mod
+
+  # --- Infrastructure (Docker) ------------------------------------------------
+
+  infra:up:
+    desc: Start PostgreSQL, MinIO and the LLM/OCR mock
+    cmds: ["{{.COMPOSE}} up -d --build --wait postgres minio minio-init devmock"]
+
+  infra:up:llm:
+    desc: Also start Ollama for a real local model (then set LLM_BASE_URL in .env)
+    cmds: ["{{.COMPOSE}} --profile llm up -d ollama"]
+
+  infra:up:obs:
+    desc: Start Prometheus (:9090) and Grafana (:3000)
+    cmds: ["{{.COMPOSE}} --profile observability up -d"]
+
+  infra:down:
+    desc: Stop all containers (keeps data)
+    cmds: ["{{.COMPOSE}} --profile '*' down"]
+
+  infra:reset:
+    desc: Stop all containers and DELETE their volumes
+    prompt: This wipes the local database and MinIO data. Continue?
+    cmds: ["{{.COMPOSE}} --profile '*' down -v"]
+
+  infra:logs:
+    desc: Follow infrastructure logs
+    cmds: ["{{.COMPOSE}} logs -f"]
+
+  stack:up:
+    desc: Run the whole app in containers (api, workers, scheduler) on top of infra
+    cmds: ["{{.COMPOSE}} --profile app up -d --build"]
+
+  # --- Run --------------------------------------------------------------------
+
+  dev:
+    desc: Run every mode in one process with hot reload (air)
+    cmds:
+      - >-
+        {{.TOOL}} air
+        --build.cmd "go build -o ./tmp/docarchive{{exeExt}} ./cmd/docarchive"
+        --build.bin "./tmp/docarchive{{exeExt}}"
+
+  run:
+    desc: "Run one mode without reload, e.g. task run -- worker-ocr"
+    cmds: ["go run ./cmd/docarchive {{.CLI_ARGS | default \"all\"}}"]
+
+  devmock:
+    desc: Run the LLM/OCR mock on the host instead of in Docker
+    cmds: ["go run ./cmd/devmock"]
+
+  # --- Database ---------------------------------------------------------------
+
+  migrate:up:
+    desc: Apply migrations
+    cmds: ['{{.TOOL}} goose -dir {{.MIGRATIONS}} postgres "$DATABASE_URL" up']
+
+  migrate:down:
+    desc: Roll back the last migration
+    cmds: ['{{.TOOL}} goose -dir {{.MIGRATIONS}} postgres "$DATABASE_URL" down']
+
+  migrate:status:
+    cmds: ['{{.TOOL}} goose -dir {{.MIGRATIONS}} postgres "$DATABASE_URL" status']
+
+  migrate:new:
+    desc: "Create a migration: task migrate:new -- add_documents_tags"
+    requires: { vars: [CLI_ARGS] }
+    cmds: ["{{.TOOL}} goose -dir {{.MIGRATIONS}} -s create {{.CLI_ARGS}} sql"]
+
+  seed:
+    desc: Load demo data (users of every role, active extraction schema)
+    cmds: ["{{.COMPOSE}} exec -T postgres psql -v ON_ERROR_STOP=1 -U docarchive -d docarchive -f - < seed/demo.sql"]
+
+  psql:
+    desc: Open psql in the database container
+    interactive: true
+    cmds: ["{{.COMPOSE}} exec postgres psql -U docarchive -d docarchive"]
+
+  # --- Quality ----------------------------------------------------------------
+
+  fmt:
+    cmds: ["gofmt -w ./cmd ./internal ./migrations ./test"]
+
+  lint:
+    desc: golangci-lint (incl. layer import rules)
+    cmds: ["golangci-lint run ./..."]
+
+  test:
+    desc: Unit tests
+    cmds: ["go test ./..."]
+
+  test:race:
+    desc: Unit tests with the race detector (needs cgo/gcc on Windows)
+    cmds: ["go test -race ./..."]
+
+  test:integration:
+    desc: Integration tests against real PostgreSQL/MinIO (testcontainers, needs Docker)
+    cmds: ["go test -tags=integration -count=1 ./test/integration/..."]
+
+  cover:
+    cmds:
+      - go test -coverprofile=coverage.out ./internal/...
+      - go tool cover -func=coverage.out
+
+  api:lint:
+    desc: Lint api/openapi.yaml with Redocly (Docker)
+    cmds: ['docker run --rm -v "{{.ROOT_DIR}}/api:/spec" redocly/cli lint /spec/openapi.yaml']
+
+  vuln:
+    desc: govulncheck
+    cmds: ["go run golang.org/x/vuln/cmd/govulncheck@latest ./..."]
+
+  check:
+    desc: Everything CI runs — use before pushing
+    cmds:
+      - task: lint
+      - task: test
+
+  # --- Build ------------------------------------------------------------------
+
+  build:
+    desc: Build the backend binary into bin/
+    cmds: ["go build -trimpath -o {{.BIN}} ./cmd/docarchive"]
+
+  docker:build:
+    desc: Build the runtime image
+    cmds: ["docker build -f deploy/docker/Dockerfile --target runtime -t docarchive:dev ."]

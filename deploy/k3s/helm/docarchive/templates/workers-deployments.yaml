@@ -1,0 +1,123 @@
+# worker-ocr: масштабируется KEDA 0→N по jobs_queued{kind="ocr"} (ScaledObject ниже).
+# worker-llm: привязан к GPU-ноде, НЕ масштабируется KEDA (ограничение — число GPU).
+# scheduler: 1 реплика с leader lock (блокировка — на стороне backend).
+
+# --- worker-ocr ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-worker-ocr
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker-ocr
+spec:
+  replicas: {{ .Values.workerOcr.replicas }}
+  selector:
+    matchLabels: { app.kubernetes.io/component: worker-ocr }
+  template:
+    metadata:
+      labels:
+        {{- include "docarchive.labels" . | nindent 4 }}
+        app.kubernetes.io/component: worker-ocr
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: worker
+          image: {{ include "docarchive.image" (dict "Values" .Values "image" .Values.workerOcr.image) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args: ["worker-ocr"]
+          env:
+            {{- include "docarchive.env" . | nindent 12 }}
+          resources:
+            requests:
+              cpu: {{ .Values.workerOcr.resources.requests.cpu | quote }}
+              memory: {{ .Values.workerOcr.resources.requests.memory | quote }}
+            limits:
+              cpu: {{ .Values.workerOcr.resources.limits.cpu | quote }}
+              memory: {{ .Values.workerOcr.resources.limits.memory | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+# --- worker-llm (GPU-нода) ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-worker-llm
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker-llm
+spec:
+  replicas: {{ .Values.workerLlm.replicas }}
+  selector:
+    matchLabels: { app.kubernetes.io/component: worker-llm }
+  template:
+    metadata:
+      labels:
+        {{- include "docarchive.labels" . | nindent 4 }}
+        app.kubernetes.io/component: worker-llm
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      {{- with .Values.workerLlm.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.workerLlm.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "docarchive.image" (dict "Values" .Values "image" .Values.workerLlm.image) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args: ["worker-llm"]
+          env:
+            {{- include "docarchive.env" . | nindent 12 }}
+          resources:
+            requests:
+              {{- toYaml .Values.workerLlm.resources.requests | nindent 14 }}
+            limits:
+              {{- toYaml .Values.workerLlm.resources.limits | nindent 14 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+# --- scheduler (1 реплика) ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-scheduler
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scheduler
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/component: scheduler }
+  template:
+    metadata:
+      labels:
+        {{- include "docarchive.labels" . | nindent 4 }}
+        app.kubernetes.io/component: scheduler
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: scheduler
+          image: {{ include "docarchive.image" (dict "Values" .Values "image" .Values.scheduler.image) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args: ["scheduler"]
+          env:
+            {{- include "docarchive.env" . | nindent 12 }}
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

@@ -1,0 +1,83 @@
+# PostgreSQL 16 StatefulSet (MVP: 1 реплика; streaming-реплика — флагом позже).
+# PITR: pgBackRest sidecar + CronJob (см. backup-cronjob, добавляется в I3 полном).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-postgres
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/component: postgres }
+  template:
+    metadata:
+      labels:
+        {{- include "docarchive.labels" . | nindent 4 }}
+        app.kubernetes.io/component: postgres
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 999, fsGroup: 999, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          ports: [{ containerPort: 5432, name: pg }]
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: {{ .Values.secrets.db | quote }}, key: user, optional: true } }
+            - name: POSTGRES_DB
+              value: docarchive
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Values.secrets.db | quote }}, key: password } }
+          args:
+            - -c
+            - shared_buffers={{ .Values.postgres.sharedBuffers }}
+            - -c
+            - work_mem=16MB
+            - -c
+            - maintenance_work_mem=256MB
+            - -c
+            - max_connections=100
+            - -c
+            - archive_timeout=300
+          volumeMounts:
+            - { name: pgdata, mountPath: /var/lib/postgresql/data }
+          resources:
+            requests: { cpu: "2", memory: 8Gi }
+            limits: { cpu: "4", memory: 16Gi }
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "docarchive", "-d", "docarchive"] }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "docarchive", "-d", "docarchive"] }
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false  # PG пишет в data dir
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: pgdata
+          persistentVolumeClaim: { claimName: {{ .Release.Name }}-pgdata }
+  volumeClaimTemplates:
+    - metadata: { name: {{ .Release.Name }}-pgdata }
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- include "docarchive.storageClass" . | nindent 8 }}
+        resources: { requests: { storage: {{ .Values.postgres.storage | quote }} } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: { app.kubernetes.io/component: postgres }
+  ports: [{ port: 5432, name: pg }]

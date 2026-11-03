@@ -1,0 +1,54 @@
+# Extended scrape targets for pilot/prod-parity (plan S6.1, S16.1).
+# Dev base file stays host-only; this file REPLACES it in pilot (mounted over it).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules.yml
+
+scrape_configs:
+  # API in compose network (pilot) — host target kept as fallback for `task dev`.
+  - job_name: docarchive-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8080"]
+        labels: { env: pilot }
+      - targets: ["host.docker.internal:8080"]
+        labels: { env: dev }
+
+  # Workers expose /metrics on the same port when running (backend plan S15).
+  - job_name: docarchive-workers
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["worker-ocr:8080", "worker-llm:8080", "scheduler:8080"]
+
+  # OCR engine metrics (stub counter endpoint; full histograms with backend B3).
+  - job_name: ocr-engine
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ocr:8866"]
+
+  # vLLM native Prometheus endpoint (only up when vllm.yml included).
+  - job_name: vllm
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["vllm:8000"]
+
+  - job_name: postgres-exporter
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  # MinIO cluster metrics (needs MINIO_PROMETHEUS_AUTH_TYPE=public or bearer token).
+  - job_name: minio
+    metrics_path: /minio/v2/metrics/cluster
+    static_configs:
+      - targets: ["minio:9000"]
+
+  - job_name: node-exporter
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

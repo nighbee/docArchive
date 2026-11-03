@@ -1,0 +1,35 @@
+# values-pilot-cpu.yaml — пилот на одном сервере БЕЗ GPU (Compose-эквивалент, но для K3s).
+# Использование: helm install docarchive ./deploy/k3s/helm/docarchive -f values-pilot-cpu.yaml
+global:
+  env: pilot-cpu
+
+api:
+  replicas: 1
+  autoscaling: { enabled: false }
+
+workerOcr:
+  replicas: 1
+  maxReplicas: 2
+  keda: { enabled: false }   # пилот CPU: фиксированный пул, без KEDA
+
+workerLlm:
+  replicas: 1
+  resources:
+    requests: { cpu: "2", memory: 8Gi }
+    limits: { cpu: "8", memory: 16Gi }
+  nodeSelector: {}
+  tolerations: []
+
+vllm: { enabled: false }
+ollama: { enabled: true }
+
+keda: { enabled: false }
+redis: { enabled: false }
+
+postgres:
+  storage: 100Gi
+  sharedBuffers: 1GB
+
+minio:
+  storage: 100Gi
+  replication: { enabled: false }

@@ -1,0 +1,51 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  enable:
+    - depguard
+    - errorlint
+    - gosec
+    - misspell
+    - nilerr
+    - revive
+    - unconvert
+  settings:
+    gosec:
+      excludes: [G104] # unhandled errors are covered by errcheck
+    # Clean-architecture import rules. The dependency direction is
+    #   transport -> application -> domain   and   infrastructure -> application/domain
+    # Domain stays free of frameworks and drivers; application only talks to ports.
+    depguard:
+      rules:
+        domain:
+          files: ["**/internal/modules/*/domain/**"]
+          deny:
+            - { pkg: github.com/gofiber, desc: domain must not depend on HTTP }
+            - { pkg: github.com/jackc, desc: domain must not depend on the database }
+            - { pkg: github.com/minio, desc: domain must not depend on storage }
+            - { pkg: docarchive/internal/platform, desc: domain must not depend on platform adapters }
+            - { pkg: docarchive/internal/app, desc: domain must not depend on the composition root }
+        application:
+          files: ["**/internal/modules/*/application/**"]
+          deny:
+            - { pkg: github.com/gofiber, desc: use cases must not depend on HTTP }
+            - { pkg: github.com/jackc, desc: declare a port; implement it in infrastructure }
+            - { pkg: github.com/minio, desc: declare a port; implement it in infrastructure }
+        modules-no-app:
+          files: ["**/internal/modules/**", "**/internal/platform/**"]
+          deny:
+            - { pkg: docarchive/internal/app, desc: only cmd/ may import the composition root }
+  exclusions:
+    presets: [comments, std-error-handling]
+    rules:
+      - path: _test\.go
+        linters: [gosec]
+
+formatters:
+  enable: [gofmt, goimports]
+  settings:
+    goimports:
+      local-prefixes: [docarchive]

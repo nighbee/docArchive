@@ -1,0 +1,78 @@
+# vLLM StatefulSet (GPU-нода): модель Qwen2.5-14B-Instruct, веса предзагружены
+# в PVC bundle-задачей model-loader (Job из офлайн-бандла, I3).
+{{- if .Values.vllm.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-vllm
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vllm
+spec:
+  serviceName: vllm
+  replicas: 1  # масштаб = больше GPU-nodes вручную (см. runbook scale)
+  selector:
+    matchLabels: { app.kubernetes.io/component: vllm }
+  template:
+    metadata:
+      labels:
+        {{- include "docarchive.labels" . | nindent 4 }}
+        app.kubernetes.io/component: vllm
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      nodeSelector: { accelerator: nvidia }
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.6.3
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args:
+            - --model
+            - {{ .Values.vllm.model | quote }}
+            - --dtype
+            - auto
+            - --gpu-memory-utilization
+            - {{ .Values.vllm.gpuMemoryUtilization | quote }}
+            - --max-model-len
+            - {{ .Values.vllm.maxModelLen | quote }}
+            - --max-num-seqs
+            - {{ .Values.vllm.maxNumSeqs | quote }}
+          ports: [{ containerPort: 8000, name: http }]
+          volumeMounts:
+            - { name: models, mountPath: /root/.cache/huggingface }
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 300
+            periodSeconds: 30
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 180
+            periodSeconds: 15
+          resources:
+            requests: { nvidia.com/gpu: "1", memory: 16Gi }
+            limits: { nvidia.com/gpu: "1", memory: 32Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: models
+          persistentVolumeClaim: { claimName: {{ .Release.Name }}-models }
+  volumeClaimTemplates: []
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: { app.kubernetes.io/component: vllm }
+  ports: [{ port: 8000, name: http }]
+{{- end }}

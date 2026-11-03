@@ -1,0 +1,51 @@
+{
+  "title": "DocArchive — Pipeline",
+  "uid": "docarchive-pipeline",
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "title": "Queue depth by kind (jobs_queued)",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "sum(jobs_queued) by (kind)", "legendFormat": "{{kind}}" }]
+    },
+    {
+      "title": "Running by kind (jobs_running)",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "sum(jobs_running) by (kind)", "legendFormat": "{{kind}}" }]
+    },
+    {
+      "title": "Failed rate (dead-letter signal)",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "sum(rate(jobs_failed_total[15m])) by (kind)", "legendFormat": "{{kind}}" }]
+    },
+    {
+      "title": "Step duration p50/p95 (step_duration_seconds)",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(step_duration_seconds_bucket[5m])) by (kind, le))", "legendFormat": "p50 {{kind}}" },
+        { "expr": "histogram_quantile(0.95, sum(rate(step_duration_seconds_bucket[5m])) by (kind, le))", "legendFormat": "p95 {{kind}}" }
+      ]
+    },
+    {
+      "title": "Extraction confidence avg 1d",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "avg_over_time(extraction_confidence_avg_1d[1d])" }]
+    },
+    {
+      "title": "Review queue size / review time",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [
+        { "expr": "review_queue_size", "legendFormat": "queue" },
+        { "expr": "histogram_quantile(0.95, sum(rate(review_time_seconds_bucket[5m])) by (le))", "legendFormat": "review p95" }
+      ]
+    }
+  ]
+}

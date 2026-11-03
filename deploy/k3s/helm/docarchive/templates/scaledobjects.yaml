@@ -1,0 +1,67 @@
+# KEDA ScaledObjects (план S17). Требует keda.enabled=true (subchart).
+# worker-llm намеренно НЕ масштабируется KEDA — предел = число GPU (runbook scale).
+{{- if .Values.keda.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ .Release.Name }}-worker-ocr
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef: { name: {{ .Release.Name }}-worker-ocr }
+  pollingInterval: {{ .Values.workerOcr.keda.pollInterval }}
+  cooldownPeriod: {{ .Values.workerOcr.keda.cooldownPeriod }}
+  minReplicaCount: 0
+  maxReplicaCount: {{ .Values.workerOcr.maxReplicas }}
+  triggers:
+    - type: postgresql
+      metadata:
+        # KEDA postgres scaler читает секреты из TriggerAuthentication (ниже).
+        query: "SELECT count(*) FROM jobs WHERE kind='ocr' AND status='queued'"
+        targetQueryValue: {{ .Values.workerOcr.keda.queryTargetValue | quote }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ .Release.Name }}-pg-auth
+  namespace: {{ include "docarchive.namespace" . }}
+spec:
+  secretTargetRef:
+    - parameter: host
+      name: {{ .Values.secrets.db | quote }}
+      key: host
+    - parameter: port
+      name: {{ .Values.secrets.db | quote }}
+      key: port
+    - parameter: user
+      name: {{ .Values.secrets.db | quote }}
+      key: user
+    - parameter: password
+      name: {{ .Values.secrets.db | quote }}
+      key: password
+    - parameter: dbname
+      name: {{ .Values.secrets.db | quote }}
+      key: dbname
+---
+{{- if .Values.api.autoscaling.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ .Release.Name }}-api
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef: { name: {{ .Release.Name }}-api }
+  pollingInterval: 15
+  cooldownPeriod: 60
+  minReplicaCount: {{ .Values.api.autoscaling.minReplicas }}
+  maxReplicaCount: {{ .Values.api.autoscaling.maxReplicas }}
+  triggers:
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: {{ .Values.api.autoscaling.targetCPUUtilizationPercentage | quote }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,14 @@
+DocArchive {{ .Values.global.imageTag }} установлен в namespace {{ include "docarchive.namespace" . }}.
+
+Проверки после установки:
+  kubectl -n {{ include "docarchive.namespace" . }} get pods
+  kubectl -n {{ include "docarchive.namespace" . }} logs job/{{ .Release.Name }}-migrate
+  curl -sk https://{{ .Values.ingress.host }}/healthz-probe
+
+Grafana: https://{{ .Values.ingress.host }}/grafana (логин интегратора, anonymous отключён).
+
+НАПОМИНАНИЕ: смените дефолтные пароли и проверьте срок TLS-сертификата (> 30 дней):
+  scripts/healthcheck.sh --host https://{{ .Values.ingress.host }}
+
+Откат: helm rollback {{ .Release.Name }} <revision>
+Миграции обратно совместимы минимум 1 релиз (см. docs/runbooks/upgrade.md).

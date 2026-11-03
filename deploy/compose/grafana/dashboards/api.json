@@ -1,0 +1,39 @@
+{
+  "title": "DocArchive — API",
+  "uid": "docarchive-api",
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "title": "Request rate by route",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "sum(rate(http_requests_total[5m])) by (route)", "legendFormat": "{{route}}" }]
+    },
+    {
+      "title": "Latency p95 by route",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (route, le))", "legendFormat": "{{route}}" }]
+    },
+    {
+      "title": "5xx rate",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m]))", "legendFormat": "5xx" }]
+    },
+    {
+      "title": "Rate-limit hits (429)",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "sum(rate(http_requests_total{status=\"429\"}[5m])) by (route)", "legendFormat": "{{route}}" }]
+    },
+    {
+      "title": "SSE connections",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "sse_connections", "legendFormat": "sse" }]
+    }
+  ]
+}

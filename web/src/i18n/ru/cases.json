@@ -1,0 +1,18 @@
+{
+  "list": { "title": "Реестр дел", "empty": "Реестр пуст. Загрузите первый пакет.", "completeness": "Полнота" },
+  "detail": { "title": "Карточка дела", "documents": "Документы", "provenance": "Происхождение" },
+  "outcome": {
+    "recognized": "Признано",
+    "rejected": "Отказано",
+    "not_considered": "Не рассмотрено",
+    "other": "Прочее"
+  },
+  "filters": {
+    "outcome": "Исход",
+    "circumstance": "Обстоятельство",
+    "counterparty": "Контрагент",
+    "filedFrom": "Подано с",
+    "filedTo": "Подано по",
+    "hasMissing": "С пропусками"
+  }
+}

@@ -1,0 +1,13 @@
+apiVersion: 1
+
+# Dashboard provisioning: JSON files in ../dashboards auto-imported on start.
+providers:
+  - name: docarchive
+    orgId: 1
+    folder: DocArchive
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

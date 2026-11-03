@@ -1,0 +1,113 @@
+# values.yaml — defaults = staging (single-node K3s capable, GPU optional).
+# Интегратор копирует под клиента и правит только values-customer.yaml (не в репо).
+# Полный референс см. infra-plan S25.
+
+global:
+  env: staging
+  registry: ""            # пусто = локально загруженные образы (IfNotPresent), без pull из интернета
+  storageClass: fast-ssd  # имя StorageClass у клиента; "" = дефолтный
+  imageTag: 0.1.0         # git describe --tags; digest фиксируется в manifest.json бандла
+
+namespace: docarchive
+
+imagePullPolicy: IfNotPresent
+
+api:
+  replicas: 2
+  image: "docarchive"
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { cpu: "2", memory: 2Gi }
+  pdb: { minAvailable: 1 }
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 4, targetCPUUtilizationPercentage: 70 }
+
+workerOcr:
+  replicas: 0
+  maxReplicas: 8
+  image: "docarchive"
+  resources:
+    requests: { cpu: "1", memory: 1Gi }
+    limits: { cpu: "4", memory: 4Gi }
+  keda:
+    enabled: true
+    pollInterval: 15
+    cooldownPeriod: 60
+    queryTargetValue: "20"   # 20 queued jobs на воркер
+
+workerLlm:
+  replicas: 1
+  image: "docarchive"
+  resources:
+    requests: { nvidia.com/gpu: "1", memory: 4Gi }
+    limits: { nvidia.com/gpu: "1", memory: 8Gi }
+  nodeSelector: { accelerator: nvidia }
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+
+scheduler:
+  replicas: 1
+  image: "docarchive"
+
+ocr:
+  replicas: 2
+  image: "docarchive-ocr-paddle"
+  resources:
+    requests: { cpu: "1", memory: 1Gi }
+    limits: { cpu: "4", memory: 4Gi }
+
+vllm:
+  enabled: true
+  model: Qwen2.5-14B-Instruct
+  gpuMemoryUtilization: 0.9
+  maxNumSeqs: 4
+  maxModelLen: 8192
+  storage: 100Gi
+
+ollama:
+  enabled: false   # pilot-CPU альтернатива vLLM
+  model: qwen2.5:7b-instruct
+
+postgres:
+  storage: 500Gi
+  sharedBuffers: 4GB
+  backup:
+    enabled: true
+    schedule: "0 2 * * *"
+    retention: 30
+
+minio:
+  storage: 1Ti
+  console: { enabled: false }
+  replication:
+    enabled: true
+    target: s3://backup-nas/docarchive
+
+redis:
+  enabled: true   # обязателен при api.replicas > 1 (SSE fan-out + rate-limit)
+
+ingress:
+  host: docai.customer.local
+  tlsSecret: docarchive-tls
+  annotations: {}
+
+ldap:
+  enabled: false
+  addr: ""
+  baseDN: ""
+  allowedCIDRs: []   # пример: ["10.0.0.0/24"]; egress allow-list только под эти CIDR
+
+keda:
+  enabled: true
+
+observability:
+  prometheusRetention: 30d
+
+secrets:
+  # Имена Secret-объектов; сами значения — в values-customer.yaml / sealed-secrets, НЕ в git.
+  db: docarchive-db
+  s3: docarchive-s3
+  jwt: docarchive-jwt
+  minioKms: docarchive-minio-kms
+  ldapBind: docarchive-ldap

@@ -1,0 +1,29 @@
+# Local env (never commit; .env.example is the template)
+.env
+.env.local
+
+# Go build output
+bin/
+tmp/
+coverage.out
+coverage.html
+
+# Frontend
+web/node_modules/
+web/dist/
+web/coverage/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# TLS certs and secrets (provisioned by install.sh per customer)
+deploy/compose/tls/
+*.pem
+*.key
+
+# Offline bundles (built artifacts, large)
+dist/
+*.tar.zst
