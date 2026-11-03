@@ -1,0 +1,84 @@
+# ServiceMonitors для kube-prometheus-stack (план S16.1, метрики — план S15/S16).
+# Включается флагом monitoring.enabled=true (нужен CRD monitoring.coreos.com/v1).
+{{- if .Values.monitoring.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}-api
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/component: api }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}-workers
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: workers
+spec:
+  selector:
+    matchExpressions:
+      - { key: app.kubernetes.io/component, operator: In, values: [worker-ocr, worker-llm, scheduler] }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+# postgres-exporter (sidecar/Deployment предоставляет :9187; см. compose postgres-exporter).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}-postgres-exporter
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres-exporter
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/component: postgres-exporter }
+  endpoints:
+    - port: metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}-minio
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: minio
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/component: minio }
+  endpoints:
+    - port: s3
+      path: /minio/v2/metrics/cluster
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}-vllm
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vllm
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/component: vllm }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+{{- end }}

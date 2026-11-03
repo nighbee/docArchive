@@ -66,9 +66,31 @@ type LLM struct {
 }
 
 type Worker struct {
-	Concurrency  int
-	PollInterval time.Duration
-	MaxAttempts  int
+	Concurrency    int
+	OCRConcurrency int
+	LLMConcurrency int
+	PollInterval   time.Duration
+	MaxAttempts    int
+}
+
+// ConcurrencyFor returns the per-kind worker concurrency: OCR_* for OCR
+// modes, LLM_* for LLM modes, else the shared default. Zero/negative
+// per-kind values fall back to Concurrency.
+func (w Worker) ConcurrencyFor(kind string) int {
+	switch kind {
+	case "ocr":
+		if w.OCRConcurrency > 0 {
+			return w.OCRConcurrency
+		}
+	case "llm":
+		if w.LLMConcurrency > 0 {
+			return w.LLMConcurrency
+		}
+	}
+	if w.Concurrency > 0 {
+		return w.Concurrency
+	}
+	return 4
 }
 
 type Review struct {
@@ -149,9 +171,11 @@ func Load() (Config, error) {
 			Timeout: duration("LLM_TIMEOUT", 3*time.Minute),
 		},
 		Worker: Worker{
-			Concurrency:  integer("WORKER_CONCURRENCY", 4),
-			PollInterval: duration("WORKER_POLL_INTERVAL", time.Second),
-			MaxAttempts:  integer("WORKER_MAX_ATTEMPTS", 5),
+			Concurrency:    integer("WORKER_CONCURRENCY", 4),
+			OCRConcurrency: integer("OCR_CONCURRENCY", 0),
+			LLMConcurrency: integer("LLM_CONCURRENCY", 0),
+			PollInterval:   duration("WORKER_POLL_INTERVAL", time.Second),
+			MaxAttempts:    integer("WORKER_MAX_ATTEMPTS", 5),
 		},
 		Review: Review{
 			ConfidenceThreshold: float("REVIEW_CONFIDENCE_THRESHOLD", 0.85),

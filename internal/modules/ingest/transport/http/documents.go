@@ -259,13 +259,22 @@ func (h *Handler) getPage(c *fiber.Ctx) error {
 	})
 }
 
-// getExtraction implements GET /documents/{id}/extraction (MVP: 404 until
-// extraction transport lands; route exists so frontend codegen is stable).
+// getExtraction implements GET /documents/{id}/extraction: newest extraction
+// row shaped as openapi Extraction, with ETag from extractions.version.
 func (h *Handler) getExtraction(c *fiber.Ctx) error {
-	if _, err := uuid.Parse(c.Params("document_id")); err != nil {
+	id, err := uuid.Parse(c.Params("document_id"))
+	if err != nil {
 		return kernel.ErrNotFound
 	}
-	return kernel.ErrNotFound
+	if h.extractOf == nil {
+		return kernel.ErrNotFound
+	}
+	payload, etag, err := h.extractOf(c.UserContext(), id)
+	if err != nil {
+		return err
+	}
+	c.Set("ETag", etag)
+	return c.JSON(payload)
 }
 
 // reprocess implements POST /documents/{id}/reprocess.

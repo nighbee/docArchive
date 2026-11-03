@@ -18,12 +18,13 @@ import (
 type Kind string
 
 const (
-	KindPreprocess Kind = "preprocess"
-	KindOCR        Kind = "ocr"
-	KindClassify   Kind = "classify"
-	KindExtract    Kind = "extract"
-	KindLinkCase   Kind = "link_case"
-	KindExport     Kind = "export"
+	KindPreprocess    Kind = "preprocess"
+	KindOCR           Kind = "ocr"
+	KindClassify      Kind = "classify"
+	KindExtract       Kind = "extract"
+	KindLinkCase      Kind = "link_case"
+	KindExport        Kind = "export"
+	KindRegistryImport Kind = "registry_import"
 )
 
 type Job struct {

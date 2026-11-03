@@ -9,12 +9,13 @@ import (
 
 // stepTimeouts: a job locked longer than this is assumed lost and re-queued.
 var stepTimeouts = map[queue.Kind]time.Duration{
-	queue.KindPreprocess: 5 * time.Minute,
-	queue.KindOCR:        5 * time.Minute,
-	queue.KindClassify:   3 * time.Minute,
-	queue.KindExtract:    3 * time.Minute,
-	queue.KindLinkCase:   3 * time.Minute,
-	queue.KindExport:     10 * time.Minute,
+	queue.KindPreprocess:     5 * time.Minute,
+	queue.KindOCR:            5 * time.Minute,
+	queue.KindClassify:       3 * time.Minute,
+	queue.KindExtract:        3 * time.Minute,
+	queue.KindLinkCase:       3 * time.Minute,
+	queue.KindExport:         10 * time.Minute,
+	queue.KindRegistryImport: 10 * time.Minute,
 }
 
 func runScheduler(ctx context.Context, d Deps) error {
@@ -33,6 +34,21 @@ func runScheduler(ctx context.Context, d Deps) error {
 			}
 			if _, err := d.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < now() - interval '24 hours'`); err != nil && ctx.Err() == nil {
 				log.Error("purge idempotency keys", "err", err)
+			}
+			// Purge orphan MinIO tmp/* objects older than 7 days (backend
+			// plan §7.3). Best-effort: list + delete, never fail the tick.
+			if keys, err := d.Storage.ListPrefix(ctx, "tmp/", 1000); err == nil {
+				cutoff := time.Now().Add(-7 * 24 * time.Hour)
+				for _, k := range keys {
+					if k.Modified.Before(cutoff) {
+						if err := d.Storage.Delete(ctx, k.Key); err != nil && ctx.Err() == nil {
+							log.Error("purge tmp object", "key", k.Key, "err", err)
+							break
+						}
+					}
+				}
+			} else if ctx.Err() == nil {
+				log.Debug("tmp purge skipped", "err", err)
 			}
 			select {
 			case <-ctx.Done():

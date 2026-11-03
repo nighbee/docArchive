@@ -4,8 +4,21 @@
 //	POST /v1/chat/completions  OpenAI-compatible; replies with a fixture JSON
 //	GET  /v1/models            lists the "mock" model
 //	POST /ocr                  returns fixed recognized text with line bboxes
+//	POST /predict              alias of /ocr (Paddle wire: JSON body in,
+//	                           lines+bboxes JSON out)
+//
+// Error injection for contract tests via DEVMOCK_FAIL:
+//
+//	""            healthy (default)
+//	"ocr500"      POST /ocr and POST /predict return 500
+//	"llm_truncate" POST /v1/chat/completions returns cut JSON `{"case_number":`
+//	"slow"        sleep 2s before every response
 //
 // Set DEVMOCK_LLM_FIXTURE to a JSON file to override the canned extraction.
+//
+// Contract: the /predict response shape ({lines, confidence, lang}) is what
+// internal/modules/ocr/infrastructure/paddle.go decodes; /ocr keeps the
+// legacy devmock multipart shape for tesseract/devmock adapters.
 package main
 
 import (
@@ -23,8 +36,11 @@ const defaultExtraction = `{
   "outcome":      {"value": "recognized", "confidence": 0.9, "page_no": 3, "quote": "признать обстоятельства форс-мажорными"}
 }`
 
+const truncatedExtraction = `{"case_number":`
+
 func main() {
 	addr := env("DEVMOCK_ADDR", ":8090")
+	fail := os.Getenv("DEVMOCK_FAIL")
 	extraction := defaultExtraction
 	if path := os.Getenv("DEVMOCK_LLM_FIXTURE"); path != "" {
 		b, err := os.ReadFile(path)
@@ -33,13 +49,22 @@ func main() {
 		}
 		extraction = string(b)
 	}
+	if fail == "llm_truncate" {
+		extraction = truncatedExtraction
+	}
+	slow := fail == "slow"
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		maybeSlow(w, slow)
+		_, _ = w.Write([]byte("ok"))
+	})
 	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		maybeSlow(w, slow)
 		writeJSON(w, map[string]any{"object": "list", "data": []any{map[string]any{"id": "mock", "object": "model"}}})
 	})
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		maybeSlow(w, slow)
 		var req struct {
 			Model string `json:"model"`
 		}
@@ -58,18 +83,42 @@ func main() {
 		})
 	})
 	mux.HandleFunc("POST /ocr", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]any{
-			"lang":       "rus",
-			"confidence": 0.95,
-			"lines": []any{
-				map[string]any{"text": "Обращение № 1245/21", "bbox": []int{120, 80, 400, 32}, "confidence": 0.98},
-				map[string]any{"text": "ТОО «Пример», БИН 000000000000", "bbox": []int{120, 130, 620, 32}, "confidence": 0.94},
-			},
-		})
+		maybeSlow(w, slow)
+		if fail == "ocr500" {
+			http.Error(w, "injected ocr failure", http.StatusInternalServerError)
+			return
+		}
+		writeOCR(w)
+	})
+	mux.HandleFunc("POST /predict", func(w http.ResponseWriter, _ *http.Request) {
+		maybeSlow(w, slow)
+		if fail == "ocr500" {
+			http.Error(w, "injected ocr failure", http.StatusInternalServerError)
+			return
+		}
+		writeOCR(w)
 	})
 
-	log.Printf("devmock listening on %s", addr)
+	log.Printf("devmock listening on %s (DEVMOCK_FAIL=%q)", addr, fail)
 	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+func writeOCR(w http.ResponseWriter) {
+	writeJSON(w, map[string]any{
+		"lang":       "rus",
+		"confidence": 0.95,
+		"lines": []any{
+			map[string]any{"text": "Обращение № 1245/21", "bbox": []int{120, 80, 400, 32}, "confidence": 0.98},
+			map[string]any{"text": "ТОО «Пример», БИН 000000000000", "bbox": []int{120, 130, 620, 32}, "confidence": 0.94},
+		},
+	})
+}
+
+func maybeSlow(w http.ResponseWriter, slow bool) {
+	if slow {
+		time.Sleep(2 * time.Second)
+		_ = w
+	}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

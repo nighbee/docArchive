@@ -1,0 +1,36 @@
+# scheduler: 1 реплика с leader lock (блокировка — на стороне backend).
+# Выделено из workers-deployments.yaml: worker-ocr + worker-llm остались там.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-scheduler
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scheduler
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/component: scheduler }
+  template:
+    metadata:
+      labels:
+        {{- include "docarchive.labels" . | nindent 4 }}
+        app.kubernetes.io/component: scheduler
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: scheduler
+          image: {{ include "docarchive.image" (dict "Values" .Values "image" .Values.scheduler.image) }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args: ["scheduler"]
+          env:
+            {{- include "docarchive.env" . | nindent 12 }}
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

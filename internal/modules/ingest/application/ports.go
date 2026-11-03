@@ -17,6 +17,12 @@ type BatchRepository interface {
 	List(ctx context.Context, status string, limit int) ([]domain.Batch, error)
 }
 
+// ExtractionReader returns the latest extraction payload for a document as
+// the openapi Extraction JSON shape (map) plus ETag, or (nil,"",ErrNotFound).
+// Implemented in internal/app by the extraction repository; declared here so
+// transports stay decoupled from the extraction module.
+type ExtractionReader func(ctx context.Context, docID uuid.UUID) (map[string]any, string, error)
+
 // DocumentRepository persists documents + pages reads. Implemented in
 // ingest/infrastructure (document_repository.go).
 type DocumentRepository interface {

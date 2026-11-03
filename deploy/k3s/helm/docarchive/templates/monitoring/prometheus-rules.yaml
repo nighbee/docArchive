@@ -1,0 +1,74 @@
+# PrometheusRule: те же 7 алертов, что в deploy/compose/prometheus-rules.yml (план S16.4).
+# Helm-обёртка: интервал/пороговые значения можно переопределить через .Values.monitoring.alerts.
+{{- if .Values.monitoring.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}-alerts
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: docarchive-queue
+      interval: 30s
+      rules:
+        - alert: QueueGrowing
+          expr: sum(jobs_queued) by (kind) > 100
+          for: 30m
+          labels: { severity: page }
+          annotations:
+            summary: "Очередь {{ $labels.kind }} растёт: {{ $value }} задач"
+            description: "jobs_queued{kind=\"{{ $labels.kind }}\"} > 100 дольше 30 минут. Проверить воркеры и KEDA."
+
+        - alert: DeadLetterSpike
+          expr: sum(rate(jobs_failed_total[15m])) / clamp_min(sum(rate(jobs_total[15m])), 0.001) > 0.02
+          for: 15m
+          labels: { severity: page }
+          annotations:
+            summary: "Доля dead-задач выше 2%"
+            description: "Проверить dead-letter очередь и логи воркеров."
+
+        - alert: ConfidenceDrop
+          expr: avg_over_time(extraction_confidence_avg_1d[1d]) < 0.80
+          for: 1h
+          labels: { severity: warning }
+          annotations:
+            summary: "Средняя уверенность извлечения упала ниже 0.80"
+            description: "Возможны проблемы с моделью или качеством сканов. Порог REVIEW_CONFIDENCE_THRESHOLD проверить."
+
+    - name: docarchive-storage
+      interval: 30s
+      rules:
+        - alert: DiskPressureWarn
+          expr: (1 - node_filesystem_avail_bytes{mountpoint=~"/data.*"} / node_filesystem_size_bytes{mountpoint=~"/data.*"}) > 0.8
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "Диск данных заполнен > 80%"
+            description: "Срочно расширить том или очистить tmp/exports."
+
+        - alert: DiskPressureCritical
+          expr: (1 - node_filesystem_avail_bytes{mountpoint=~"/data.*"} / node_filesystem_size_bytes{mountpoint=~"/data.*"}) > 0.9
+          for: 5m
+          labels: { severity: page }
+          annotations:
+            summary: "Диск данных заполнен > 90% — загрузки будут отклоняться"
+            description: "Остановить приём батчей, расширить диск."
+
+        - alert: BackupStale
+          expr: time() - pgbackrest_last_backup_timestamp > 93600
+          for: 0m
+          labels: { severity: page }
+          annotations:
+            summary: "Нет успешного бэкапа PG дольше 26 часов"
+            description: "Проверить pgBackRest CronJob и репозиторий."
+
+        - alert: CertExpiry
+          expr: (ssl_cert_expiry_timestamp - time()) / 86400 < 30
+          for: 1h
+          labels: { severity: warning }
+          annotations:
+            summary: "TLS-сертификат истекает менее чем через 30 дней"
+            description: "Выпустить и смонтировать новый сертификат, проверить install.sh."
+{{- end }}

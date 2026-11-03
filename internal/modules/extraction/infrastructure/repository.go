@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -133,6 +134,44 @@ func (r *Repository) CreateReviewTask(ctx context.Context, q postgres.Querier, t
 		VALUES ($1, $2, 'open', now(), now())`,
 		task.ExtractionID, task.Reason)
 	return err
+}
+
+// LatestExtraction is the GET /documents/{id}/extraction read model: newest
+// extraction for the document with its schema tag.
+type LatestExtraction struct {
+	ID                uuid.UUID
+	DocumentID        uuid.UUID
+	SchemaID          uuid.UUID
+	SchemaName        string
+	SchemaVersion     int
+	Model             string
+	OverallConfidence float64
+	Status            string
+	Fields            json.RawMessage
+	Version           int
+	CreatedAt         time.Time
+}
+
+// GetLatestExtraction returns the newest extraction row for a document.
+func (r *Repository) GetLatestExtraction(ctx context.Context, docID uuid.UUID) (*LatestExtraction, error) {
+	var e LatestExtraction
+	var fields []byte
+	err := r.db.QueryRow(ctx, `
+		SELECT e.id, e.document_id, e.schema_id, s.name, s.version, e.model,
+		       e.overall_confidence, e.status, e.fields, e.version, e.created_at
+		FROM extractions e JOIN extraction_schemas s ON s.id = e.schema_id
+		WHERE e.document_id = $1
+		ORDER BY e.created_at DESC LIMIT 1`, docID).Scan(
+		&e.ID, &e.DocumentID, &e.SchemaID, &e.SchemaName, &e.SchemaVersion, &e.Model,
+		&e.OverallConfidence, &e.Status, &fields, &e.Version, &e.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, kernel.ErrNotFound
+		}
+		return nil, err
+	}
+	e.Fields = fields
+	return &e, nil
 }
 
 // fieldsToJSON renders FieldValue rows in the openapi Extraction shape.

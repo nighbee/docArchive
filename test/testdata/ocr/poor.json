@@ -1,0 +1,10 @@
+{
+  "lang": "rus",
+  "confidence": 0.42,
+  "lines": [
+    { "text": "0бращение N9 1245/2l", "bbox": [118, 78, 402, 34], "confidence": 0.51 },
+    { "text": "ТОО «Пpимeр», БИН 0000000000О0", "bbox": [120, 130, 620, 32], "confidence": 0.38 },
+    { "text": "", "bbox": [120, 180, 700, 32], "confidence": 0.12 }
+  ],
+  "note": "poor scan: skew + bleed-through, forces REVIEW (confidence < 0.85 threshold)"
+}

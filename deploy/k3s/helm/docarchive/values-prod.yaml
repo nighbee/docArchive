@@ -1,0 +1,28 @@
+# values-prod.yaml — продакшн клиента (многоузловой K3s, GPU-нода, бэкапы включены).
+# Использование: helm install docarchive ./deploy/k3s/helm/docarchive -f values-prod.yaml -f values-customer.yaml
+# Ключи повторяют values.yaml 1:1 — новых ключей НЕ вводить.
+global:
+  env: prod
+  storageClass: fast-ssd
+
+api:
+  replicas: 2
+
+workerOcr:
+  maxReplicas: 8
+  keda:
+    enabled: true
+
+redis:
+  enabled: true
+
+ingress:
+  host: docai.customer.local
+
+postgres:
+  storage: 500Gi
+  backup:
+    enabled: true
+
+minio:
+  storage: 1Ti

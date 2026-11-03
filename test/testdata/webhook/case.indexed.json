@@ -1,0 +1,12 @@
+{
+  "id": "evt_01J9Z8X7Q6W5E4R3T2Y1U",
+  "type": "case.indexed",
+  "created_at": "2026-09-01T10:00:00Z",
+  "data": {
+    "case_id": "11111111-1111-4111-8111-111111111111",
+    "case_number": "1245/21",
+    "documents_total": 3,
+    "documents_indexed": 3,
+    "extraction_status": "done"
+  }
+}

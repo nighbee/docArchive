@@ -2,11 +2,17 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 
+	"github.com/google/uuid"
+
+	"docarchive/internal/kernel"
 	"docarchive/internal/modules/audit"
 	"docarchive/internal/modules/events"
+	extractioninfra "docarchive/internal/modules/extraction/infrastructure"
 	"docarchive/internal/modules/identity"
 	"docarchive/internal/modules/ingest"
+	"docarchive/internal/modules/ingest/application"
 	"docarchive/internal/modules/registry"
 	"docarchive/internal/modules/review"
 	"docarchive/internal/modules/schema"
@@ -80,10 +86,34 @@ func runAPI(ctx context.Context, d Deps) error {
 	schemaMod.RegisterProtected(api)
 	webhooksMod.RegisterProtected(api)
 
+	extRepo := extractioninfra.NewRepository(d.Pool)
 	ingestMod := ingest.NewFull(ingest.Deps{
 		Pool:    d.Pool,
 		Storage: d.Storage,
 		HMACKey: []byte(d.Cfg.Auth.KID + "-upload-tickets"),
+		Extraction: application.ExtractionReader(func(ctx context.Context, docID uuid.UUID) (map[string]any, string, error) {
+			e, err := extRepo.GetLatestExtraction(ctx, docID)
+			if err != nil {
+				return nil, "", err
+			}
+			var fields map[string]any
+			if len(e.Fields) > 0 {
+				if err := json.Unmarshal(e.Fields, &fields); err != nil {
+					return nil, "", kernel.Internal("extraction fields corrupt")
+				}
+			}
+			if fields == nil {
+				fields = map[string]any{}
+			}
+			payload := map[string]any{
+				"id": e.ID.String(), "document_id": e.DocumentID.String(),
+				"schema": map[string]any{"id": e.SchemaID.String(), "name": e.SchemaName, "version": e.SchemaVersion},
+				"model": e.Model, "overall_confidence": e.OverallConfidence,
+				"status": e.Status, "fields": fields,
+				"created_at": e.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+			}
+			return payload, kernel.FormatVersion(e.Version), nil
+		}),
 	})
 	ingestMod.RegisterRoutes(api)
 	regMod := registry.New(registry.Deps{

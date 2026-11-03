@@ -1,0 +1,7 @@
+# Пороги уверенности force_majeure v1.
+confidence_threshold: 0.85
+per_field:
+  outcome: 0.9
+  applicant: 0.85
+  counterparty: 0.85
+  case_number: 0.85

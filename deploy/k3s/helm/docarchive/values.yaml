@@ -104,6 +104,9 @@ keda:
 observability:
   prometheusRetention: 30d
 
+monitoring:
+  enabled: false   # true = рендерить ServiceMonitor/PrometheusRule/дашборды (нужен kube-prometheus-stack)
+
 secrets:
   # Имена Secret-объектов; сами значения — в values-customer.yaml / sealed-secrets, НЕ в git.
   db: docarchive-db

@@ -133,3 +133,33 @@ func (c *Client) Get(ctx context.Context, key string) ([]byte, error) {
 	defer obj.Close()
 	return io.ReadAll(obj)
 }
+
+// ObjectRef is a listed object with last-modified for lifecycle sweeps.
+type ObjectRef struct {
+	Key      string
+	Modified time.Time
+}
+
+// ListPrefix lists up to limit keys under prefix (scheduler tmp purge).
+func (c *Client) ListPrefix(ctx context.Context, prefix string, limit int) ([]ObjectRef, error) {
+	ch := c.mc.ListObjects(ctx, c.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true})
+	var out []ObjectRef
+	for obj := range ch {
+		if obj.Err != nil {
+			return nil, obj.Err
+		}
+		if len(prefix) > 0 && len(obj.Key) >= len(prefix) && obj.Key[:len(prefix)] != prefix {
+			continue
+		}
+		out = append(out, ObjectRef{Key: obj.Key, Modified: obj.LastModified})
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// Delete removes one object (lifecycle sweeps).
+func (c *Client) Delete(ctx context.Context, key string) error {
+	return c.mc.RemoveObject(ctx, c.bucket, key, minio.RemoveObjectOptions{})
+}

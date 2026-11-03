@@ -1,0 +1,39 @@
+{
+  "title": "DocArchive — GPU & LLM",
+  "uid": "docarchive-gpu",
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "title": "LLM tokens total",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "sum(rate(llm_tokens_total[5m]))", "legendFormat": "tokens/s" }]
+    },
+    {
+      "title": "GPU utilization",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [{ "expr": "gpu_utilization", "legendFormat": "gpu {{gpu}}" }]
+    },
+    {
+      "title": "vLLM queue / running",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [
+        { "expr": "vllm:num_requests_waiting", "legendFormat": "waiting" },
+        { "expr": "vllm:num_requests_running", "legendFormat": "running" }
+      ]
+    },
+    {
+      "title": "LLM worker concurrency vs max-num-seqs",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [
+        { "expr": "worker_llm_running", "legendFormat": "running" },
+        { "expr": "vllm:max_num_seqs", "legendFormat": "max-num-seqs" }
+      ]
+    }
+  ]
+}

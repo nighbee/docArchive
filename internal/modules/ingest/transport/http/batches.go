@@ -17,9 +17,10 @@ import (
 // reprocess. documents:write guards mutations, documents:read guards reads
 // (spec RBAC matrix; BOLA hides existence via RequireScope 404).
 type Handler struct {
-	svc     *application.Service
-	uploads *application.UploadService
-	docs    application.DocumentRepository
+	svc       *application.Service
+	uploads   *application.UploadService
+	docs      application.DocumentRepository
+	extractOf application.ExtractionReader
 }
 
 func NewHandler(svc *application.Service) *Handler {
@@ -27,8 +28,8 @@ func NewHandler(svc *application.Service) *Handler {
 }
 
 // NewHandlerFull wires uploads + documents alongside batches.
-func NewHandlerFull(svc *application.Service, uploads *application.UploadService, docs application.DocumentRepository) *Handler {
-	return &Handler{svc: svc, uploads: uploads, docs: docs}
+func NewHandlerFull(svc *application.Service, uploads *application.UploadService, docs application.DocumentRepository, extractOf application.ExtractionReader) *Handler {
+	return &Handler{svc: svc, uploads: uploads, docs: docs, extractOf: extractOf}
 }
 
 // Register mounts the ingest routes on the /api/v1 router.

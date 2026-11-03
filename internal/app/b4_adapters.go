@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -117,9 +119,9 @@ func (s ocrObjectStore) Put(ctx context.Context, key, contentType string, body [
 // linkCaseAdapter implements extraction CaseLinker via the registry case
 // repository: exact case_number -> applicant BIN + contract_no -> pg_trgm
 // fuzzy -> create; then denormalize columns + attach document.
-type linkCaseAdapter struct {
-	pool *pgxpool.Pool
-}
+// It also serves queue.KindLinkCase jobs: reload the latest extraction
+// fields and link them (recovery path when extract completed without linking).
+type linkCaseAdapter struct{}
 
 // LinkCase implements extraction/application.CaseLinker by delegating to the
 // registry LinkService (match order lives there, single implementation).
@@ -136,10 +138,50 @@ func (a linkCaseAdapter) LinkCase(ctx context.Context, q postgres.Querier, docID
 	return caseID, true, nil
 }
 
-// linkCaseStub completes link_case jobs posted before the full linker lands;
-// the extract handler already links inline, so this is a no-op drain.
-func linkCaseStub(ctx context.Context, job queue.Job) (queue.Commit, error) {
+var errBadLinkPayload = errBadPayload("invalid link_case payload")
+
+func errBadPayload(msg string) error { return &linkPayloadError{msg: msg} }
+
+type linkPayloadError struct{ msg string }
+
+func (e *linkPayloadError) Error() string { return e.msg }
+
+// Handle runs one link_case job: load the latest extraction fields from the
+// DB and link them. Jobs for documents without any extraction complete as
+// no-ops (nothing to link yet).
+func (a linkCaseAdapter) Handle(ctx context.Context, job queue.Job) (queue.Commit, error) {
+	var p registryapp.JobPayload
+	if err := json.Unmarshal(job.Payload, &p); err != nil {
+		return nil, errBadLinkPayload
+	}
+	docID, err := uuid.Parse(p.DocumentID)
+	if err != nil {
+		return nil, errBadLinkPayload
+	}
 	return func(ctx context.Context, tx pgx.Tx) error {
+		var fieldsRaw []byte
+		err := tx.QueryRow(ctx, `SELECT fields FROM extractions WHERE document_id = $1 ORDER BY created_at DESC LIMIT 1`, docID).Scan(&fieldsRaw)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return queue.Complete(ctx, tx, job.ID)
+			}
+			return err
+		}
+		var decoded map[string]struct {
+			Value      any     `json:"value"`
+			Confidence float64 `json:"confidence"`
+		}
+		if err := json.Unmarshal(fieldsRaw, &decoded); err != nil {
+			return err
+		}
+		fields := make(map[string]registryapp.FieldValue, len(decoded))
+		for k, v := range decoded {
+			fields[k] = registryapp.FieldValue{Value: v.Value, Confidence: v.Confidence}
+		}
+		linker := registryapp.NewLinkService(registryinfra.NewCaseRepository(tx))
+		if _, _, err := linker.Link(ctx, tx, docID, fields); err != nil {
+			return err
+		}
 		return queue.Complete(ctx, tx, job.ID)
 	}, nil
 }

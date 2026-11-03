@@ -33,9 +33,10 @@ func New(pool *pgxpool.Pool) *Module {
 
 // Deps wires uploads + documents alongside batches.
 type Deps struct {
-	Pool    *pgxpool.Pool
-	Storage *storage.Client
-	HMACKey []byte
+	Pool       *pgxpool.Pool
+	Storage    *storage.Client
+	HMACKey    []byte
+	Extraction application.ExtractionReader // nil = extraction route stays 404
 }
 
 func NewFull(d Deps) *Module {
@@ -52,7 +53,7 @@ func NewFull(d Deps) *Module {
 			return queue.Enqueue(ctx, q, kind, payload, dedup)
 		},
 	})
-	return &Module{Service: svc, Uploads: uploads, http: ingesthttp.NewHandlerFull(svc, uploads, docs)}
+	return &Module{Service: svc, Uploads: uploads, http: ingesthttp.NewHandlerFull(svc, uploads, docs, d.Extraction)}
 }
 
 // storageAdapter adapts the S3 client to the uploads ObjectStore port.

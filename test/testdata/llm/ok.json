@@ -1,0 +1,6 @@
+{
+  "case_number": { "value": "1245/21", "confidence": 0.97, "page_no": 1, "quote": "Обращение № 1245/21" },
+  "applicant": { "value": { "name": "ТОО «Пример»", "bin": "000000000000" }, "confidence": 0.93, "page_no": 1, "quote": "ТОО «Пример», БИН 000000000000" },
+  "counterparty": { "value": { "name": "АО «НК «КТЖ»" }, "confidence": 0.71, "page_no": 2, "quote": "АО «НК «КТЖ»" },
+  "outcome": { "value": "recognized", "confidence": 0.9, "page_no": 3, "quote": "признать обстоятельства форс-мажорными" }
+}

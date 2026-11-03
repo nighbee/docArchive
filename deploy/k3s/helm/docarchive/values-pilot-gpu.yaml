@@ -1,0 +1,41 @@
+# values-pilot-gpu.yaml — пилот на одном сервере С GPU (один узел: API + воркеры + vLLM).
+# Использование: helm install docarchive ./deploy/k3s/helm/docarchive -f values-pilot-gpu.yaml
+# База — values.yaml (staging defaults); здесь только дельта GPU-пилота.
+global:
+  env: pilot-gpu
+
+api:
+  replicas: 1
+  autoscaling: { enabled: false }
+
+workerOcr:
+  replicas: 1
+  maxReplicas: 2
+  keda: { enabled: false }   # пилот: фиксированный пул, без KEDA
+
+# GPU-воркер LLM: 1 реплика на GPU-ноде (схема = values.yaml: workerLlm.*).
+workerLlm:
+  replicas: 1
+  resources:
+    requests: { nvidia.com/gpu: "1", memory: 4Gi }
+    limits: { nvidia.com/gpu: "1", memory: 8Gi }
+  nodeSelector: { accelerator: nvidia }
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+
+# Реальный инференс через vLLM (Ollama выключена).
+vllm: { enabled: true }
+ollama: { enabled: false }
+
+keda: { enabled: false }
+redis: { enabled: false }
+
+postgres:
+  storage: 100Gi
+  sharedBuffers: 1GB
+
+minio:
+  storage: 100Gi
+  replication: { enabled: false }

@@ -1,0 +1,21 @@
+# Grafana dashboards (копии deploy/compose/grafana/dashboards/*.json).
+# Монтируются через grafana sidecar (label grafana_dashboard=1) или ручным импортом.
+{{- if .Values.monitoring.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-dashboards
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  api.json: |-
+{{ .Files.Get "files/dashboards/api.json" | indent 4 }}
+  pipeline.json: |-
+{{ .Files.Get "files/dashboards/pipeline.json" | indent 4 }}
+  db-minio.json: |-
+{{ .Files.Get "files/dashboards/db-minio.json" | indent 4 }}
+  gpu-llm.json: |-
+{{ .Files.Get "files/dashboards/gpu-llm.json" | indent 4 }}
+{{- end }}

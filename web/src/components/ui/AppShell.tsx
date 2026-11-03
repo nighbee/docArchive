@@ -14,15 +14,15 @@ interface NavItem {
 }
 
 const NAV: NavItem[] = [
-  { to: '/review', labelKey: 'nav.review', scope: 'review:read' },
-  { to: '/batches', labelKey: 'nav.batches', scope: 'batches:read' },
+  { to: '/review', labelKey: 'nav.review', scope: 'review:write' },
+  { to: '/batches', labelKey: 'nav.batches', scope: 'documents:read' },
   { to: '/cases', labelKey: 'nav.cases', scope: 'cases:read' },
-  { to: '/search', labelKey: 'nav.search', scope: 'search:read' },
-  { to: '/exports', labelKey: 'nav.exports', scope: 'exports:read' },
+  { to: '/search', labelKey: 'nav.search', scope: 'cases:read' },
+  { to: '/exports', labelKey: 'nav.exports', scope: 'export' },
   { to: '/dashboard', labelKey: 'nav.dashboard', scope: 'stats:read' },
-  { to: '/admin/schemas', labelKey: 'nav.schemas', scope: 'schemas:manage' },
-  { to: '/admin/users', labelKey: 'nav.users', scope: 'users:manage' },
-  { to: '/admin/api-keys', labelKey: 'nav.apiKeys', scope: 'apikeys:manage' },
+  { to: '/admin/schemas', labelKey: 'nav.schemas', scope: 'schemas:write' },
+  { to: '/admin/users', labelKey: 'nav.users', scope: 'users:write' },
+  { to: '/admin/api-keys', labelKey: 'nav.apiKeys', scope: 'apikeys:write' },
   { to: '/audit', labelKey: 'nav.audit', scope: 'audit:read' },
 ];
 

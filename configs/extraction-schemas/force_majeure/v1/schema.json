@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docarchive.local/schemas/force_majeure/v1/schema.json",
+  "title": "force_majeure v1",
+  "description": "Извлечение реквизитов дела о форс-мажоре. Совпадает с seed/demo.sql (active schema v1).",
+  "type": "object",
+  "required": ["case_number", "applicant", "counterparty", "outcome"],
+  "properties": {
+    "case_number": {
+      "type": "string",
+      "description": "Номер дела в шапке обращения"
+    },
+    "applicant": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "bin": { "type": "string", "pattern": "^[0-9]{12}$" }
+      }
+    },
+    "counterparty": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "bin": { "type": "string", "pattern": "^[0-9]{12}$" }
+      }
+    },
+    "contract_no": { "type": "string" },
+    "contract_date": { "type": "string", "format": "date" },
+    "contract_subject": { "type": "string" },
+    "circumstance": { "type": "string" },
+    "outcome": {
+      "type": "string",
+      "enum": ["recognized", "rejected", "not_considered", "other"]
+    }
+  },
+  "additionalProperties": false
+}

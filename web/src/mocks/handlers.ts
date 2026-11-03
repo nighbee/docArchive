@@ -8,7 +8,7 @@ const user = {
   login: 'operator1',
   full_name: 'Оператор 1',
   role: 'operator',
-  scopes: ['batches:read', 'batches:write', 'review:read', 'review:write', 'documents:read', 'cases:read', 'search:read', 'exports:read', 'stats:read'],
+  scopes: ['documents:read', 'documents:write', 'review:write', 'cases:read', 'export', 'stats:read'],
   provider: 'local',
   status: 'active',
 };

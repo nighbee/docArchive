@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"strings"
+	"time"
 
 	"docarchive/internal/modules/extraction/application"
 	extractioninfra "docarchive/internal/modules/extraction/infrastructure"
@@ -12,7 +14,14 @@ import (
 )
 
 func runWorker(ctx context.Context, d Deps, mode Mode) error {
-	r := queue.NewRunner(d.Pool, d.Queue, d.Log.With("mode", mode), d.Cfg.Worker.Concurrency, d.Cfg.Worker.PollInterval)
+	concurrency := d.Cfg.Worker.ConcurrencyFor("default")
+	switch mode {
+	case ModeWorkerOCR:
+		concurrency = d.Cfg.Worker.ConcurrencyFor("ocr")
+	case ModeWorkerLLM:
+		concurrency = d.Cfg.Worker.ConcurrencyFor("llm")
+	}
+	r := queue.NewRunner(d.Pool, d.Queue, d.Log.With("mode", mode), concurrency, d.Cfg.Worker.PollInterval)
 
 	// B4: export jobs run on the LLM worker (shared pool until B3 lands its
 	// own classify/extract/link handlers).
@@ -33,17 +42,27 @@ func runWorker(ctx context.Context, d Deps, mode Mode) error {
 	case ModeWorkerOCR:
 		pre := ocrapp.NewPreprocessService(ocrDocs, ocrPages, ocrObjs)
 		r.Handle(queue.KindPreprocess, pre.Handle)
-		primary := ocrinfra.NewDevMock(d.Cfg.OCR.BaseURL, d.Cfg.OCR.Timeout)
+		primary := selectOCRPrimary(d.Cfg.OCR.BaseURL, d.Cfg.OCR.Timeout)
 		fallback := ocrinfra.NewTesseract(d.Cfg.OCR.BaseURL, d.Cfg.OCR.Timeout)
 		ocrSvc := ocrapp.NewOCRService(ocrDocs, ocrPages, ocrObjs, primary, fallback, d.Cfg.Worker.Concurrency)
 		r.Handle(queue.KindOCR, ocrSvc.Handle)
 	case ModeWorkerLLM:
 		classify := application.NewClassifyService(extRepo, llm, extRepo)
 		r.Handle(queue.KindClassify, classify.Handle)
-		extract := application.NewExtractService(extRepo, llm, extRepo, linkCaseAdapter{pool: d.Pool}, d.Cfg.Review.ConfidenceThreshold)
+		extract := application.NewExtractService(extRepo, llm, extRepo, linkCaseAdapter{}, d.Cfg.Review.ConfidenceThreshold)
 		r.Handle(queue.KindExtract, extract.Handle)
-		r.Handle(queue.KindLinkCase, linkCaseStub)
+		r.Handle(queue.KindLinkCase, linkCaseAdapter{}.Handle)
 		r.Handle(queue.KindExport, reg.ExportJobHandler().HandleExport)
 	}
 	return r.Run(ctx)
+}
+
+// selectOCRPrimary picks the OCR primary backend. Dev/test environments
+// point OCR_BASE_URL at devmock (port 8090); anything else gets the Paddle
+// primary. The fallback is always Tesseract (wired by the caller).
+func selectOCRPrimary(baseURL string, timeout time.Duration) ocrapp.Recognizer {
+	if strings.Contains(baseURL, "8090") || strings.Contains(baseURL, "devmock") {
+		return ocrinfra.NewDevMock(baseURL, timeout)
+	}
+	return ocrinfra.NewPaddle(baseURL, timeout)
 }
