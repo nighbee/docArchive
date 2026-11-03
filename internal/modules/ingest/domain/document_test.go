@@ -132,6 +132,9 @@ func TestUploadTicketRoundTrip(t *testing.T) {
 	if got.BatchID != batch || got.SHA256 != f.SHA256 || got.Filename != f.Filename {
 		t.Fatalf("round trip mismatch: %+v", got)
 	}
+	if got.ClientRef != "a" {
+		t.Fatalf("clientRef lost: %+v", got)
+	}
 	if _, err := ParseUploadID(secret, tok, now.Add(UploadIDLifetime+time.Minute)); err == nil {
 		t.Fatal("want expiry error")
 	}
@@ -143,6 +146,24 @@ func TestUploadTicketRoundTrip(t *testing.T) {
 	}
 	if _, err := ParseUploadID([]byte("wrong-secret"), tok, now); err == nil {
 		t.Fatal("want signature error")
+	}
+}
+
+func TestUploadTicketPipeFilename(t *testing.T) {
+	// Filenames may contain "|" (and any other bytes): length-prefixing must
+	// survive them, and clientRef must round-trip for key reconstruction.
+	secret := []byte("test-secret-32-bytes-long........")
+	batch := uuid.New()
+	f := UploadFile{ClientRef: "1245-21/договор.pdf", Filename: "a|b|c.pdf", Size: 10,
+		ContentType: "application/pdf", SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+	now := time.Now()
+	tok := MintUploadID(secret, batch, f, now)
+	got, err := ParseUploadID(secret, tok, now)
+	if err != nil {
+		t.Fatalf("parse pipe filename: %v", err)
+	}
+	if got.Filename != "a|b|c.pdf" || got.ClientRef != "1245-21/договор.pdf" {
+		t.Fatalf("pipe round trip mismatch: %+v", got)
 	}
 }
 

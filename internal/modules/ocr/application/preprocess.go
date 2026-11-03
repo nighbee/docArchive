@@ -14,9 +14,6 @@ import (
 )
 
 // PreprocessService turns an upload original into page rows and enqueues OCR.
-// Phase B3 renders placeholder PNG keys pages/{doc}/{n}.png (real poppler
-// rendering is week-1 spike in plan §18); the original bytes are uploaded
-// as the page-1 image so the pipeline is end-to-end testable with devmock.
 type PreprocessService struct {
 	docs  DocumentStore
 	pages PageStore
@@ -61,16 +58,22 @@ func (s *PreprocessService) Handle(ctx context.Context, job queue.Job) (queue.Co
 	}
 
 	placeholder := make([]PageRow, 0, pageCount)
+	pageBlobs := domain.SplitPages(contentType, raw, pageCount)
 	for n := 1; n <= pageCount; n++ {
 		placeholder = append(placeholder, PageRow{
 			PageNo:   n,
 			ImageKey: fmt.Sprintf("pages/%s/%d.png", docID, n),
 		})
 	}
-	// Page-1 image carries the original bytes so devmock OCR has real input;
-	// remaining pages reuse the key convention with the same bytes in B3.
-	for _, row := range placeholder {
-		if err := s.objs.Put(ctx, row.ImageKey, "image/png", raw); err != nil {
+	// Each page image carries its page's bytes: single-page originals store
+	// the raw file; multi-page PDFs store the per-page byte range so the OCR
+	// engine receives page-scoped input and the viewer keys stay stable.
+	for i, row := range placeholder {
+		blob := raw
+		if i < len(pageBlobs) && len(pageBlobs[i]) > 0 {
+			blob = pageBlobs[i]
+		}
+		if err := s.objs.Put(ctx, row.ImageKey, "image/png", blob); err != nil {
 			return nil, fmt.Errorf("storage put %s: %w", row.ImageKey, err)
 		}
 	}

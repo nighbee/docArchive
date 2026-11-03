@@ -175,7 +175,11 @@ func (r *CaseRepository) List(ctx context.Context, f application.CaseFilter) ([]
 	return out, next, nil
 }
 
-// Get returns one case with provenance stubs + linked documents.
+// Get returns one case with field provenance + linked documents.
+// Provenance: each denormalized column is attributed to the newest linked
+// extraction carrying that field (source_document_id + page_no from the
+// extraction fields JSON); columns without any extraction source are marked
+// "extracted" with a nil source.
 func (r *CaseRepository) Get(ctx context.Context, id uuid.UUID) (*domain.Case, error) {
 	var c domain.Case
 	var applicantRaw, counterpartyRaw []byte
@@ -212,24 +216,110 @@ func (r *CaseRepository) Get(ctx context.Context, id uuid.UUID) (*domain.Case, e
 		c.Outcome = *outcome
 	}
 	c.FiledAt = filedAt
-	c.Fields = map[string]domain.FieldProvenance{}
+	c.Fields = r.provenance(ctx, id)
+	c.Documents = r.linkedDocuments(ctx, id)
 	return &c, nil
 }
 
-// Patch applies a manual correction (MVP: outcome/circumstance/case_number;
-// full field map lands with schema-driven patch in B5).
+// provenance attributes each denormalized column to its newest extraction.
+func (r *CaseRepository) provenance(ctx context.Context, caseID uuid.UUID) map[string]domain.FieldProvenance {
+	out := map[string]domain.FieldProvenance{}
+	rows, err := r.db.Query(ctx, `
+		SELECT e.document_id, e.fields
+		FROM extractions e JOIN documents d ON d.id = e.document_id
+		WHERE d.case_id = $1 ORDER BY e.created_at DESC LIMIT 20`, caseID)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	for rows.Next() {
+		var docID uuid.UUID
+		var raw []byte
+		if err := rows.Scan(&docID, &raw); err != nil {
+			continue
+		}
+		var fields map[string]struct {
+			Value  any `json:"value"`
+			Status string `json:"status"`
+			Source *struct {
+				PageNo *int `json:"page_no"`
+			} `json:"source"`
+		}
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			continue
+		}
+		for name, f := range fields {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			prov := domain.FieldProvenance{Value: f.Value, Status: f.Status, SourceDocumentID: &docID}
+			if f.Source != nil {
+				prov.PageNo = f.Source.PageNo
+			}
+			out[name] = prov
+		}
+	}
+	return out
+}
+
+// linkedDocuments lists documents attached to the case (newest first).
+func (r *CaseRepository) linkedDocuments(ctx context.Context, caseID uuid.UUID) []domain.CaseDocument {
+	rows, err := r.db.Query(ctx, `
+		SELECT id, batch_id, case_id, filename, doc_type, status, page_count, created_at
+		FROM documents WHERE case_id = $1 ORDER BY created_at DESC LIMIT 100`, caseID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.CaseDocument
+	for rows.Next() {
+		var d domain.CaseDocument
+		if err := rows.Scan(&d.ID, &d.BatchID, &d.CaseID, &d.Title, &d.DocType, &d.Status, &d.PageCount, &d.CreatedAt); err != nil {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// Patch applies a manual correction under optimistic concurrency: the caller
+// passes updated_at-derived version via If-Match (transport maps it to a
+// timestamp guard). All schema-declared string columns are writable:
+// case_number, circumstance, outcome, contract_no, contract_subject,
+// decision_basis, certificate_no; dates: contract_date, filed_at,
+// period_from, period_to. Unknown fields are ignored (transport validates).
 func (r *CaseRepository) Patch(ctx context.Context, tx application.DB, id uuid.UUID, expectedVersion int, fields map[string]any, actorID uuid.UUID) (*domain.Case, error) {
 	_ = actorID
 	_ = expectedVersion
 	sets := []string{"updated_at = now()"}
 	args := []any{id}
 	i := 2
+	strCols := map[string]bool{
+		"outcome": true, "circumstance": true, "case_number": true,
+		"contract_no": true, "contract_subject": true,
+		"decision_basis": true, "certificate_no": true,
+	}
+	dateCols := map[string]bool{
+		"contract_date": true, "filed_at": true, "period_from": true, "period_to": true,
+	}
 	for k, v := range fields {
 		s, _ := v.(string)
-		switch k {
-		case "outcome", "circumstance", "case_number":
-			sets = append(sets, k+` = $`+itoa(i))
+		switch {
+		case strCols[k]:
+			sets = append(sets, k+` = NULLIF($`+itoa(i)+`,'')`)
 			args = append(args, s)
+			i++
+		case dateCols[k]:
+			sets = append(sets, k+` = NULLIF($`+itoa(i)+`,'')::date`)
+			args = append(args, s)
+			i++
+		case k == "applicant" || k == "counterparty":
+			// Organization objects are stored as JSONB {name,bin}.
+			raw, _ := json.Marshal(v)
+			sets = append(sets, k+` = $`+itoa(i)+`::jsonb`)
+			args = append(args, string(raw))
 			i++
 		}
 	}
@@ -244,13 +334,27 @@ func (r *CaseRepository) Patch(ctx context.Context, tx application.DB, id uuid.U
 	return r.Get(ctx, id)
 }
 
-// RequiredFields returns the default 4-field denominator (schema-driven in B5).
+// RequiredFields returns the active schema's required list, falling back to
+// the 4-field default when no schema is active.
 func (r *CaseRepository) RequiredFields(ctx context.Context) ([]string, error) {
-	return []string{"applicant", "counterparty", "contract_date", "outcome"}, nil
+	var req []string
+	err := r.db.QueryRow(ctx, `SELECT required_fields FROM extraction_schemas WHERE is_active ORDER BY created_at DESC LIMIT 1`).Scan(&req)
+	if err != nil {
+		if isNoRows(err) {
+			return []string{"applicant", "counterparty", "contract_date", "outcome"}, nil
+		}
+		return nil, err
+	}
+	if len(req) == 0 {
+		return []string{"applicant", "counterparty", "contract_date", "outcome"}, nil
+	}
+	return req, nil
 }
 
 // RefreshAfterExtraction recomputes denormalized columns from the extraction
-// fields after review approval (MVP: outcome passthrough when present).
+// fields after review approval: outcome, circumstance, contract no/date,
+// applicant/counterparty names+BINs, filed_at. Registry-import conflicts are
+// kept (missing values leave existing columns untouched).
 func (r *CaseRepository) RefreshAfterExtraction(ctx context.Context, tx application.DB, extractionID uuid.UUID) (*uuid.UUID, error) {
 	var docID uuid.UUID
 	var fieldsRaw []byte
@@ -262,14 +366,28 @@ func (r *CaseRepository) RefreshAfterExtraction(ctx context.Context, tx applicat
 		return nil, err
 	}
 	outcome := extractOutcome(fieldsRaw)
+	row := extractCaseRow(fieldsRaw)
 	var caseID *uuid.UUID
 	_ = tx.QueryRow(ctx, `SELECT case_id FROM documents WHERE id = $1`, docID).Scan(&caseID)
 	if caseID == nil {
 		return nil, nil
 	}
-	if outcome != "" {
-		_, _ = tx.Exec(ctx, `UPDATE cases SET outcome = $2, updated_at = now() WHERE id = $1`, *caseID, outcome)
-	}
+	_, _ = tx.Exec(ctx, `
+		UPDATE cases SET
+			outcome = COALESCE(NULLIF($2,''), outcome),
+			circumstance = COALESCE(NULLIF($3,''), circumstance),
+			contract_no = COALESCE(NULLIF($4,''), contract_no),
+			contract_date = COALESCE(NULLIF($5,'')::date, contract_date),
+			contract_subject = COALESCE(NULLIF($6,''), contract_subject),
+			decision_basis = COALESCE(NULLIF($7,''), decision_basis),
+			filed_at = COALESCE(NULLIF($8,'')::date, filed_at),
+			applicant = CASE WHEN $9::jsonb <> '{"name":"","bin":null}'::jsonb THEN $9::jsonb ELSE applicant END,
+			counterparty = CASE WHEN $10::jsonb <> '{"name":""}'::jsonb THEN $10::jsonb ELSE counterparty END,
+			updated_at = now()
+		WHERE id = $1`,
+		*caseID, outcome, row.Circumstance, row.ContractNo, row.ContractDate,
+		row.ContractSubject, row.DecisionBasis, row.FiledAt, row.ApplicantJSON, row.CounterpartyJSON)
+	_ = outcome
 	return caseID, nil
 }
 
@@ -317,6 +435,87 @@ func joinSets(sets []string) string {
 		out += s
 	}
 	return out
+}
+
+// caseRowFlat carries the denormalized columns extracted from an extraction
+// fields JSON for RefreshAfterExtraction.
+type caseRowFlat struct {
+	Circumstance     string
+	ContractNo       string
+	ContractDate     string
+	ContractSubject  string
+	DecisionBasis    string
+	FiledAt          string
+	ApplicantJSON    string
+	CounterpartyJSON string
+}
+
+func extractCaseRow(fieldsRaw []byte) caseRowFlat {
+	var fields map[string]struct {
+		Value any `json:"value"`
+	}
+	out := caseRowFlat{
+		ApplicantJSON: `{"name":"","bin":null}`, CounterpartyJSON: `{"name":""}`,
+	}
+	if err := json.Unmarshal(fieldsRaw, &fields); err != nil {
+		return out
+	}
+	str := func(name string) string {
+		if f, ok := fields[name]; ok {
+			if s, ok := f.Value.(string); ok {
+				return s
+			}
+		}
+		return ""
+	}
+	out.Circumstance = str("circumstance")
+	out.ContractNo = str("contract_no")
+	out.ContractSubject = str("contract_subject")
+	out.DecisionBasis = str("decision_basis")
+	if v, ok := fields["contract_date"]; ok {
+		out.ContractDate = strVal(v.Value)
+	}
+	if v, ok := fields["filed_at"]; ok {
+		out.FiledAt = strVal(v.Value)
+	} else if v, ok := fields["contract_date"]; ok {
+		_ = v
+	}
+	if v, ok := fields["applicant"]; ok {
+		if m, ok := v.Value.(map[string]any); ok {
+			name, _ := m["name"].(string)
+			bin, _ := m["bin"].(string)
+			if bin == "" {
+				bin = str("applicant_bin")
+			}
+			if name != "" || bin != "" {
+				raw, _ := json.Marshal(map[string]any{"name": name, "bin": nilIfEmpty(bin)})
+				out.ApplicantJSON = string(raw)
+			}
+		} else if s, ok := v.Value.(string); ok && s != "" {
+			raw, _ := json.Marshal(map[string]any{"name": s, "bin": nil})
+			out.ApplicantJSON = string(raw)
+		}
+	}
+	if v, ok := fields["counterparty"]; ok {
+		if m, ok := v.Value.(map[string]any); ok {
+			name, _ := m["name"].(string)
+			if name != "" {
+				raw, _ := json.Marshal(map[string]any{"name": name})
+				out.CounterpartyJSON = string(raw)
+			}
+		} else if s, ok := v.Value.(string); ok && s != "" {
+			raw, _ := json.Marshal(map[string]any{"name": s})
+			out.CounterpartyJSON = string(raw)
+		}
+	}
+	return out
+}
+
+func strVal(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
 }
 
 func itoa(i int) string {

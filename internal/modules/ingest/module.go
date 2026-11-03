@@ -70,6 +70,12 @@ func (s storageAdapter) PresignPutURL(ctx context.Context, key, contentType stri
 	return u, time.Now().Add(ttl), nil
 }
 
+// Put stores multipart bytes under key.
+func (s storageAdapter) Put(ctx context.Context, key, filename, contentType string, body []byte) error {
+	_ = filename
+	return s.client.Put(ctx, key, contentType, body)
+}
+
 // Head stats the object (size + content type).
 func (s storageAdapter) Head(ctx context.Context, key string) (int64, string, error) {
 	st, err := s.client.Stat(ctx, key)

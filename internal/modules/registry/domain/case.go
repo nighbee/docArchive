@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"docarchive/internal/kernel"
+	"docarchive/internal/kernel/fields"
 )
 
 // defaultRequiredFields is the completeness denominator when no active
@@ -160,57 +161,27 @@ func isEmptyValue(v any) bool {
 }
 
 // ValidatePatchValue is the minimal per-value check for manual case
-// corrections; mirrors review.ValidateFieldValue without importing it
-// (modules never import each other).
-// TODO(B3): unify field validators in a shared kernel/fields helper.
+// corrections; delegates to the shared kernel/fields helper (modules never
+// import each other).
 func ValidatePatchValue(field string, value any) error {
-	return validateField(field, value)
-}
-
-func validateField(field string, value any) error {
-	name := strings.ToLower(strings.TrimSpace(field))
-	s, _ := value.(string)
-	switch {
-	case strings.Contains(name, "bin"):
-		if s == "" {
-			return fieldErr(field, "BIN is required")
-		}
-		if len(s) != 12 || !allDigits(s) {
-			return fieldErr(field, "BIN must be 12 digits")
-		}
-		return nil
-	case strings.Contains(name, "date") || strings.Contains(name, "filed_at"):
-		if s == "" {
-			return fieldErr(field, "date is required")
-		}
-		if _, err := time.Parse("2006-01-02", strings.TrimSpace(s)); err != nil {
-			return fieldErr(field, "want ISO date YYYY-MM-DD")
-		}
-		return nil
-	case name == "outcome":
-		switch strings.TrimSpace(s) {
-		case "recognized", "rejected", "not_considered", "other", "":
+	if err := fields.ValidateFieldValue(field, value); err != nil {
+		// Registry allows clearing outcome to empty (unset); kernel helper
+		// requires a known enum — map empty through here.
+		if isEmptyOutcome(field, value) {
 			return nil
-		default:
-			return fieldErr(field, "unknown outcome")
 		}
-	default:
-		return nil
+		return &kernel.ValidationError{Detail: "invalid field value",
+			Fields: []kernel.FieldError{{Field: field, Code: "invalid", Message: err.Error()}}}
 	}
+	return nil
 }
 
-func fieldErr(field, msg string) error {
-	return &kernel.ValidationError{Detail: "invalid field value",
-		Fields: []kernel.FieldError{{Field: field, Code: "invalid", Message: msg}}}
-}
-
-func allDigits(s string) bool {
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
+func isEmptyOutcome(field string, value any) bool {
+	if strings.ToLower(strings.TrimSpace(field)) != "outcome" {
+		return false
 	}
-	return true
+	s, _ := value.(string)
+	return strings.TrimSpace(s) == ""
 }
 
 // ETag derives the case validator from updated_at (+version per plan §4.4).

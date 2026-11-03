@@ -15,6 +15,7 @@ type BatchRepository interface {
 	Get(ctx context.Context, id uuid.UUID) (*domain.Batch, error) // kernel.ErrNotFound if absent
 	CountDocumentsByStatus(ctx context.Context, batchID uuid.UUID) (map[string]int, error)
 	List(ctx context.Context, status string, limit int) ([]domain.Batch, error)
+	Close(ctx context.Context, id uuid.UUID) error // open -> processing
 }
 
 // ExtractionReader returns the latest extraction payload for a document as

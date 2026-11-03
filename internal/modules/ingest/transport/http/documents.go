@@ -1,6 +1,7 @@
 package http
 
 import (
+	"io"
 	"strconv"
 	"strings"
 
@@ -94,7 +95,8 @@ func (h *Handler) uploadMultipart(c *fiber.Ctx) error {
 	if h.uploads == nil {
 		return kernel.Internal("uploads service not wired")
 	}
-	if _, err := uuid.Parse(c.Params("batch_id")); err != nil {
+	batchID, err := uuid.Parse(c.Params("batch_id"))
+	if err != nil {
 		return kernel.ErrNotFound
 	}
 	form, err := c.MultipartForm()
@@ -108,17 +110,56 @@ func (h *Handler) uploadMultipart(c *fiber.Ctx) error {
 	if len(files) > 20 {
 		return kernel.BadRequest("multipart limited to 20 files; use presigned uploads for bulk")
 	}
+	paths := form.Value["path"]
+	parts := make([]application.MultipartFile, 0, len(files))
+	for i, fh := range files {
+		if fh.Size > domain.MaxFileBytes {
+			return kernel.PayloadTooLarge("file exceeds 200 MiB: " + fh.Filename)
+		}
+		if ct := fh.Header.Get("Content-Type"); ct != "" && !domain.AllowedContentTypes[ct] {
+			// Sniff fallback: extension check happens in the service.
+			_ = ct
+		}
+		f, err := fh.Open()
+		if err != nil {
+			return kernel.BadRequest("cannot read upload: " + fh.Filename)
+		}
+		body, err := io.ReadAll(io.LimitReader(f, domain.MaxFileBytes+1))
+		_ = f.Close()
+		if err != nil {
+			return kernel.BadRequest("cannot read upload: " + fh.Filename)
+		}
+		if int64(len(body)) > domain.MaxFileBytes {
+			return kernel.PayloadTooLarge("file exceeds 200 MiB: " + fh.Filename)
+		}
+		path := ""
+		if i < len(paths) {
+			path = paths[i]
+		}
+		parts = append(parts, application.MultipartFile{
+			Filename: fh.Filename, ContentType: fh.Header.Get("Content-Type"),
+			Size: fh.Size, Body: body, Path: path,
+		})
+	}
+	res, err := h.uploads.StoreMultipart(c.UserContext(), batchID, parts)
+	if err != nil {
+		return err
+	}
+	rej := make([]fiber.Map, 0, len(res.Rejected))
+	for _, r := range res.Rejected {
+		rej = append(rej, fiber.Map{"upload_id": r.UploadID, "code": r.Code})
+	}
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
-		"accepted": 0,
-		"rejected": []fiber.Map{{"upload_id": "multipart", "code": "use_presigned_for_bulk"}},
-		"documents_created": 0,
-		"note":              "multipart stub: use POST .../uploads for production ingest",
+		"accepted": res.Accepted, "rejected": rej,
+		"documents_created": res.DocumentsCreated,
+		"batch":             fiber.Map{"id": res.BatchID.String()},
 	})
 }
 
 // registryImport implements POST /batches/{id}/registry-import (xlsx + mapping).
 func (h *Handler) registryImport(c *fiber.Ctx) error {
-	if _, err := uuid.Parse(c.Params("batch_id")); err != nil {
+	batchID, err := uuid.Parse(c.Params("batch_id"))
+	if err != nil {
 		return kernel.ErrNotFound
 	}
 	mapping := c.FormValue("mapping", "")
@@ -133,12 +174,29 @@ func (h *Handler) registryImport(c *fiber.Ctx) error {
 		return kernel.PayloadTooLarge("file exceeds 200 MiB")
 	}
 	name := strings.ToLower(fh.Filename)
-	if !(strings.HasSuffix(name, ".xlsx")) {
+	if !strings.HasSuffix(name, ".xlsx") {
 		return kernel.UnsupportedMediaType("only .xlsx registry files are supported")
 	}
+	if h.uploads == nil {
+		return kernel.Internal("uploads service not wired")
+	}
+	staged := application.StagedUpload{
+		Filename: fh.Filename,
+		Size:     fh.Size,
+		Open: func() (application.MultipartReader, error) {
+			f, err := fh.Open()
+			if err != nil {
+				return nil, err
+			}
+			return f, nil
+		},
+	}
+	res, err := h.uploads.StageRegistryImport(c.UserContext(), batchID, staged, mapping)
+	if err != nil {
+		return err
+	}
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
-		"import_id": "imp_" + uuid.NewString()[:8], "rows_total": 0, "status": "queued",
-		"note": "registry parse lands with B2 xlsx worker; mapping validated",
+		"import_id": res.ImportID, "rows_total": res.RowsTotal, "status": res.Status,
 	})
 }
 

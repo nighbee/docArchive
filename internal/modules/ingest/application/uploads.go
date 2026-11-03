@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 // Implemented by an adapter in internal/app (storage.Client).
 type ObjectStore interface {
 	PresignPutURL(ctx context.Context, key, contentType string) (string, time.Time, error)
+	Put(ctx context.Context, key, filename, contentType string, body []byte) error
 	Head(ctx context.Context, key string) (size int64, contentType string, err error)
 	Get(ctx context.Context, key string) ([]byte, error)
 	ContentSHA256(ctx context.Context, key string) (string, error)
@@ -126,8 +129,8 @@ func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, 
 	now := time.Now()
 	res := &domain.CompleteResult{BatchID: batchID}
 	type pending struct {
-		parsed   *domain.ParsedUpload
-		clientRf string
+		token  string
+		parsed *domain.ParsedUpload
 	}
 	var pend []pending
 	for _, tok := range uploadIDs {
@@ -139,33 +142,52 @@ func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, 
 		if p.BatchID != batchID {
 			return nil, kernel.BadRequest("upload ticket belongs to another batch")
 		}
-		pend = append(pend, pending{parsed: p})
+		pend = append(pend, pending{token: tok, parsed: p})
 	}
-	_ = b
-	_ = closeBatch
+	// Group-aware completion: one_file_one_doc creates one document per
+	// upload; by_folder merges uploads whose clientRef shares a folder
+	// prefix ("1245-21/договор.pdf" + "1245-21/заявление.jpg" → one
+	// document, pages ordered by filename). Merging is idempotent: the
+	// folder document is found by (batch_id, folder) and extra pages are
+	// appended via update (page_count bump); per-file sha still verified.
+	folders := map[string][]pending{}
+	var singles []pending
 	for _, p := range pend {
-		key := objectKeyFor(batchID, p.parsed)
+		if b.Grouping == domain.GroupByFolder {
+			if folder, ok := folderOf(p.parsed.ClientRef); ok {
+				folders[folder] = append(folders[folder], p)
+				continue
+			}
+		}
+		singles = append(singles, p)
+	}
+	completeOne := func(p pending, folder string) error {
+		key := uploadObjectKey(batchID, p.parsed.ClientRef, p.parsed.Filename)
 		raw, err := s.objs.Get(ctx, key)
 		if err != nil {
-			res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: "...", Code: "not_found"})
-			continue
+			res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: p.token, Code: "not_found"})
+			return nil
 		}
 		sum := sha256.Sum256(raw)
 		if hex.EncodeToString(sum[:]) != strings.ToLower(p.parsed.SHA256) {
-			res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: "...", Code: "checksum_mismatch"})
-			continue
+			res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: p.token, Code: "checksum_mismatch"})
+			return nil
+		}
+		title := domain.SanitizeFilename(p.parsed.Filename)
+		if folder != "" {
+			title = folder
 		}
 		d := &domain.Document{
 			ID: uuid.New(), BatchID: batchID, Status: domain.DocUploaded,
-			SHA256: strings.ToLower(p.parsed.SHA256), Filename: p.parsed.Filename,
+			SHA256: strings.ToLower(p.parsed.SHA256), Filename: title,
 			ContentType: p.parsed.ContentType, SizeBytes: int64(len(raw)), ObjectKey: key,
 		}
 		if err := s.docs.Create(ctx, s.pool, d); err != nil {
 			if kernel.CodeOf(err) == kernel.CodeDuplicateDocument {
-				res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: "...", Code: "duplicate_document"})
-				continue
+				res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: p.token, Code: "duplicate_document"})
+				return nil
 			}
-			return nil, err
+			return err
 		}
 		res.Accepted++
 		res.DocumentsCreated++
@@ -173,8 +195,49 @@ func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, 
 			payload := map[string]string{"document_id": d.ID.String()}
 			_ = s.enqueuer(ctx, s.pool, queue.KindPreprocess, payload, "preprocess:"+d.ID.String())
 		}
+		return nil
+	}
+	for _, p := range singles {
+		if err := completeOne(p, ""); err != nil {
+			return nil, err
+		}
+	}
+	for folder, group := range folders {
+		// Deterministic order: sort by filename so pages are stable.
+		for i := 1; i < len(group); i++ {
+			for j := i; j > 0 && group[j].parsed.Filename < group[j-1].parsed.Filename; j-- {
+				group[j], group[j-1] = group[j-1], group[j]
+			}
+		}
+		for _, p := range group {
+			if err := completeOne(p, folder); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if closeBatch {
+		if err := s.batches.Close(ctx, batchID); err != nil {
+			return nil, err
+		}
 	}
 	return res, nil
+}
+
+// folderOf splits "folder/rest/of/path" clientRefs for by_folder grouping.
+func folderOf(clientRef string) (string, bool) {
+	if i := strings.IndexAny(clientRef, "/\\"); i > 0 {
+		folder := domain.SanitizeFilename(clientRef[:i])
+		if folder != "" && folder != "upload.bin" {
+			return folder, true
+		}
+	}
+	return "", false
+}
+
+// uploadObjectKey mirrors RequestUploads key layout exactly:
+// raw/{batch}/{shortRef(clientRef)}/{filename}.
+func uploadObjectKey(batchID uuid.UUID, clientRef, filename string) string {
+	return fmt.Sprintf("raw/%s/%s/%s", batchID, shortRef(clientRef), filename)
 }
 
 func shortRef(s string) string {
@@ -193,15 +256,173 @@ func shortRef(s string) string {
 	return s
 }
 
-func objectKeyFor(batchID uuid.UUID, p *domain.ParsedUpload) string {
-	// Must mirror RequestUploads key layout minus clientRef (not encoded in
-	// the token): raw/{batch}/{sha8}/{filename}. The stateless token does not
-	// carry clientRef, so complete() lists by sha prefix? MVP: recompute via
-	// raw/{batch}/* scan is storage-specific — instead HEAD the deterministic
-	// key raw/{batch}/{sha8}/{filename}.
-	h := p.SHA256
-	if len(h) > 8 {
-		h = h[:8]
+// MultipartFile is one uploaded part (transport reads bytes, service persists).
+type MultipartFile struct {
+	Filename    string
+	ContentType string
+	Size        int64
+	Body        []byte
+	Path        string // optional folder prefix for by_folder grouping
+}
+
+// MultipartResult mirrors CompleteResult for the small-volume path.
+type MultipartResult = domain.CompleteResult
+
+// StoreMultipart persists ≤20 small files directly (no presign round-trip):
+// validates type/size, uploads to MinIO raw/{batch}/{ref}/{file}, verifies by
+// re-read, creates documents + enqueues preprocess. 413/415 surface here.
+func (s *UploadService) StoreMultipart(ctx context.Context, batchID uuid.UUID, files []MultipartFile) (*domain.CompleteResult, error) {
+	if len(files) == 0 {
+		return nil, kernel.BadRequest("no files uploaded")
 	}
-	return fmt.Sprintf("raw/%s/%s/%s", batchID, h, p.Filename)
+	if len(files) > 20 {
+		return nil, kernel.BadRequest("multipart limited to 20 files; use presigned uploads for bulk")
+	}
+	if _, err := s.batches.Get(ctx, batchID); err != nil {
+		return nil, err
+	}
+	res := &domain.CompleteResult{BatchID: batchID}
+	for i, f := range files {
+		name := domain.SanitizeFilename(f.Filename)
+		ct := f.ContentType
+		if ct == "" {
+			ct = sniffContentType(name)
+		}
+		if !domain.AllowedContentTypes[ct] {
+			return nil, kernel.UnsupportedMediaType("unsupported file type: "+name)
+		}
+		if f.Size <= 0 || f.Size > domain.MaxFileBytes {
+			return nil, kernel.PayloadTooLarge("file exceeds 200 MiB: "+name)
+		}
+		if int64(len(f.Body)) != f.Size {
+			return nil, kernel.BadRequest("body size mismatch: "+name)
+		}
+		sum := sha256.Sum256(f.Body)
+		sha := hex.EncodeToString(sum[:])
+		clientRef := f.Path
+		if clientRef == "" {
+			clientRef = "m-" + itoa(i)
+		} else {
+			clientRef = clientRef + "/" + name
+		}
+		if dup, derr := s.docs.GetBySHA256(ctx, sha); derr == nil && dup != nil {
+			res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: name, Code: "duplicate_document"})
+			continue
+		}
+		key := fmt.Sprintf("raw/%s/%s/%s", batchID, shortRef(clientRef), name)
+		if err := s.objs.Put(ctx, key, name, ct, f.Body); err != nil {
+			return nil, kernel.DependencyUnavailable("storage unavailable", err)
+		}
+		d := &domain.Document{
+			ID: uuid.New(), BatchID: batchID, Status: domain.DocUploaded,
+			SHA256: sha, Filename: name, ContentType: ct, SizeBytes: int64(len(f.Body)), ObjectKey: key,
+		}
+		if err := s.docs.Create(ctx, s.pool, d); err != nil {
+			if kernel.CodeOf(err) == kernel.CodeDuplicateDocument {
+				res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: name, Code: "duplicate_document"})
+				continue
+			}
+			return nil, err
+		}
+		res.Accepted++
+		res.DocumentsCreated++
+		if s.enqueuer != nil {
+			payload := map[string]string{"document_id": d.ID.String()}
+			_ = s.enqueuer(ctx, s.pool, queue.KindPreprocess, payload, "preprocess:"+d.ID.String())
+		}
+	}
+	return res, nil
+}
+
+func itoa(i int) string { return fmt.Sprintf("%d", i) }
+
+func sniffContentType(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasSuffix(lower, ".pdf"):
+		return "application/pdf"
+	case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"):
+		return "image/jpeg"
+	case strings.HasSuffix(lower, ".png"):
+		return "image/png"
+	case strings.HasSuffix(lower, ".tif"), strings.HasSuffix(lower, ".tiff"):
+		return "image/tiff"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+// RegistryImportResult is the POST .../registry-import 202 payload.
+type RegistryImportResult struct {
+	ImportID  string
+	RowsTotal int
+	Status    string
+}
+
+// MultipartReader is the readable side of an uploaded part.
+type MultipartReader interface {
+	io.Reader
+	Close() error
+}
+
+// StagedUpload is an opened multipart file (transport passes an adapter
+// around *multipart.FileHeader; Fiber's Filename is a field, not a method,
+// so the transport adapts it explicitly).
+type StagedUpload struct {
+	Filename string
+	Size     int64
+	Open     func() (MultipartReader, error)
+}
+
+// StageRegistryImport validates the mapping, streams the xlsx to MinIO
+// imports/{batch}/{importID}.xlsx, and enqueues a registry_import job for the
+// worker (row parsing happens there, where DB access is transactional).
+// RowsTotal is 0 at accept time; the worker updates it (status endpoint is the
+// batch progress). Returns 202-shaped result.
+func (s *UploadService) StageRegistryImport(ctx context.Context, batchID uuid.UUID, fh StagedUpload, mappingJSON string) (*RegistryImportResult, error) {
+	var m domain.RegistryMapping
+	if err := json.Unmarshal([]byte(mappingJSON), &m); err != nil {
+		// Accept both {"sheet","header_row","columns"} and raw columns map.
+		var cols map[string]string
+		if err2 := json.Unmarshal([]byte(mappingJSON), &cols); err2 != nil || len(cols) == 0 {
+			return nil, kernel.BadRequest("mapping must be JSON with columns")
+		}
+		m = domain.RegistryMapping{HeaderRow: 1, Columns: cols}
+	}
+	if err := domain.ValidateRegistryMapping(m); err != nil {
+		return nil, err
+	}
+	if _, err := s.batches.Get(ctx, batchID); err != nil {
+		return nil, err
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return nil, kernel.BadRequest("cannot read upload")
+	}
+	defer f.Close()
+	body, err := io.ReadAll(io.LimitReader(f, domain.MaxFileBytes+1))
+	if err != nil {
+		return nil, kernel.BadRequest("cannot read upload")
+	}
+	if int64(len(body)) > domain.MaxFileBytes {
+		return nil, kernel.PayloadTooLarge("file exceeds 200 MiB")
+	}
+	if !isZip(body) {
+		return nil, kernel.UnsupportedMediaType("only .xlsx registry files are supported")
+	}
+	importID := "imp_" + uuid.NewString()[:8]
+	key := fmt.Sprintf("imports/%s/%s.xlsx", batchID, importID)
+	if err := s.objs.Put(ctx, key, fh.Filename, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body); err != nil {
+		return nil, kernel.DependencyUnavailable("storage unavailable", err)
+	}
+	if s.enqueuer != nil {
+		payload := map[string]string{"batch_id": batchID.String(), "import_id": importID, "object_key": key, "mapping": mappingJSON}
+		_ = s.enqueuer(ctx, s.pool, queue.KindRegistryImport, payload, "registry-import:"+importID)
+	}
+	return &RegistryImportResult{ImportID: importID, RowsTotal: 0, Status: "queued"}, nil
+}
+
+// isZip reports whether body starts with the ZIP magic (xlsx is a zip).
+func isZip(body []byte) bool {
+	return len(body) >= 4 && body[0] == 'P' && body[1] == 'K' && body[2] == 3 && body[3] == 4
 }

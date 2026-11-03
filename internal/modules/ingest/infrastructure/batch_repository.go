@@ -47,6 +47,21 @@ func (r *BatchRepository) Get(ctx context.Context, id uuid.UUID) (*domain.Batch,
 	return &b, err
 }
 
+// Close moves an open batch to processing.
+func (r *BatchRepository) Close(ctx context.Context, id uuid.UUID) error {
+	tag, err := r.db.Exec(ctx, `UPDATE batches SET status = 'processing', updated_at = now() WHERE id = $1 AND status = 'open'`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		if _, gerr := r.Get(ctx, id); gerr != nil {
+			return gerr
+		}
+		return kernel.InvalidState("batch is not open")
+	}
+	return nil
+}
+
 func (r *BatchRepository) CountDocumentsByStatus(ctx context.Context, batchID uuid.UUID) (map[string]int, error) {
 	rows, err := r.db.Query(ctx, `SELECT status, count(*) FROM documents WHERE batch_id = $1 GROUP BY status`, batchID)
 	if err != nil {

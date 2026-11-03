@@ -369,8 +369,8 @@ func (s *Service) withTx(ctx context.Context, fn func(pgx.Tx) error) error {
 
 func (s *Service) writeAudit(ctx context.Context, tx DB, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error {
 	if s.audit == nil {
-		// TODO(tracking): wire audit.Service in internal/app once the audit
-		// module exposes a tx-scoped writer; until then mutations are logged.
+		// Tests construct the service without an auditor; production wires
+		// reviewAudit (internal/app) backed by audit.Service.
 		return nil
 	}
 	return s.audit.Write(ctx, tx, actor, action, entity, entityID, diff)

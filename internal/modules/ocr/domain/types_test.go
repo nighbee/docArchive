@@ -6,6 +6,34 @@ import (
 	"testing"
 )
 
+func TestSplitPages(t *testing.T) {
+	pdf2 := "%PDF-1.4 1 0 obj /Type/Page endobj 2 0 obj /Type/Page endobj /Type/Pages"
+	got := SplitPages("application/pdf", []byte(pdf2), 2)
+	if len(got) != 2 {
+		t.Fatalf("want 2 blobs, got %d", len(got))
+	}
+	if string(got[0]) == string(got[1]) {
+		t.Fatal("page blobs must differ")
+	}
+	// Fallback: fewer markers than pages → whole-file blobs, still N blobs.
+	got = SplitPages("application/pdf", []byte("%PDF-1.4 /Type/Page"), 3)
+	if len(got) != 3 {
+		t.Fatalf("want 3 fallback blobs, got %d", len(got))
+	}
+	// Images pass through untouched.
+	raw := []byte("raw-bytes")
+	got = SplitPages("image/png", raw, 1)
+	if len(got) != 1 || string(got[0]) != "raw-bytes" {
+		t.Fatalf("image passthrough broken: %q", got)
+	}
+	// TIFF two frames split on second IFD magic.
+	tiff := append([]byte("II*\x00-frame1"), []byte("II*\x00-frame2")...)
+	got = SplitPages("image/tiff", tiff, 2)
+	if len(got) != 2 || !strings.Contains(string(got[0]), "frame1") || !strings.Contains(string(got[1]), "frame2") {
+		t.Fatalf("tiff split broken: %q", got)
+	}
+}
+
 func TestDetectPageCount(t *testing.T) {
 	// validPNG is a 1x1 pixel PNG (stdlib-decodable).
 	const validPNG = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\fIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"

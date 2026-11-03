@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"docarchive/internal/kernel"
+	"docarchive/internal/kernel/fields"
 )
 
 // LeaseDuration is how long a claim stays with an operator before it lapses
@@ -175,47 +176,9 @@ func (e *ExtractionSnapshot) MissingRequired(missingOK []string) []string {
 
 // ValidateFieldValue is the minimal per-value check for manual corrections.
 // Full JSON-Schema + quote-grounding validation lives in the extraction
-// worker (B3); this keeps obviously bad values out of the review path.
-// TODO(B3): unify with internal/modules/extraction validators once they land.
+// worker; this delegates to the shared kernel/fields helper.
 func ValidateFieldValue(field string, value any) error {
-	name := strings.ToLower(strings.TrimSpace(field))
-	s, _ := value.(string)
-	switch {
-	case strings.Contains(name, "bin"):
-		if s == "" {
-			return fmt.Errorf("field %q: BIN is required", field)
-		}
-		if len(s) != 12 || !allDigits(s) {
-			return fmt.Errorf("field %q: BIN must be 12 digits", field)
-		}
-		return nil
-	case strings.Contains(name, "date"):
-		if s == "" {
-			return fmt.Errorf("field %q: date is required", field)
-		}
-		if _, err := time.Parse("2006-01-02", strings.TrimSpace(s)); err != nil {
-			return fmt.Errorf("field %q: want ISO date YYYY-MM-DD", field)
-		}
-		return nil
-	case name == "outcome":
-		switch strings.TrimSpace(s) {
-		case "recognized", "rejected", "not_considered", "other":
-			return nil
-		default:
-			return fmt.Errorf("field %q: unknown outcome %q", field, s)
-		}
-	default:
-		return nil
-	}
-}
-
-func allDigits(s string) bool {
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
+	return fields.ValidateFieldValue(field, value)
 }
 
 // listCursor is the opaque pagination position for the confidence-ordered

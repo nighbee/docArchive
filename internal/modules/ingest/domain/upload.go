@@ -104,27 +104,64 @@ func validSHA256(s string) bool {
 }
 
 // MintUploadID creates a stateless, HMAC-signed ticket encoding
-// batch+sha+filename+expiry. No DB row is stored: complete() re-verifies the
-// signature, expiry, batch binding and MinIO object presence. secret must be
-// a server-side key (never exposed to clients).
+// batch+clientRef+sha+filename+contentType+expiry. No DB row is stored:
+// complete() re-verifies the signature, expiry, batch binding and MinIO
+// object presence. secret must be a server-side key (never exposed).
+// Fields are length-prefixed so filenames may contain any character
+// (including "|"); clientRef is included so complete() can reconstruct the
+// exact object key minted in RequestUploads.
 func MintUploadID(secret []byte, batchID uuid.UUID, f UploadFile, now time.Time) string {
 	exp := now.Add(UploadIDLifetime).UTC().Unix()
-	msg := fmt.Sprintf("%s|%s|%s|%s|%d", batchID, f.SHA256, f.Filename, f.ContentType, exp)
+	msg := encodeTicketFields([]string{batchID.String(), f.ClientRef, f.SHA256, f.Filename, f.ContentType, itoa64(exp)})
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte(msg))
 	sig := hex.EncodeToString(mac.Sum(nil))
-	raw := fmt.Sprintf("%s|%s", msg, sig)
-	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+	return base64.RawURLEncoding.EncodeToString([]byte(msg + "." + sig))
 }
 
 // ParsedUpload is a verified MintUploadID payload.
 type ParsedUpload struct {
 	BatchID     uuid.UUID
+	ClientRef   string
 	SHA256      string
 	Filename    string
 	ContentType string
 	ExpiresAt   time.Time
 }
+
+// encodeTicketFields length-prefixes each field ("len:value,") so arbitrary
+// bytes in filenames never break parsing.
+func encodeTicketFields(fields []string) string {
+	var sb strings.Builder
+	for _, f := range fields {
+		fmt.Fprintf(&sb, "%d:%s,", len(f), f)
+	}
+	return sb.String()
+}
+
+// decodeTicketFields parses encodeTicketFields output.
+func decodeTicketFields(raw string) ([]string, error) {
+	var out []string
+	for len(raw) > 0 {
+		colon := strings.IndexByte(raw, ':')
+		if colon < 0 {
+			return nil, fmt.Errorf("malformed upload_id")
+		}
+		var ln int
+		if _, err := fmt.Sscanf(raw[:colon], "%d", &ln); err != nil || ln < 0 {
+			return nil, fmt.Errorf("malformed upload_id")
+		}
+		rest := raw[colon+1:]
+		if len(rest) < ln+1 || rest[ln] != ',' {
+			return nil, fmt.Errorf("malformed upload_id")
+		}
+		out = append(out, rest[:ln])
+		raw = rest[ln+1:]
+	}
+	return out, nil
+}
+
+func itoa64(n int64) string { return fmt.Sprintf("%d", n) }
 
 // ParseUploadID verifies signature + expiry and returns the payload.
 // Batch mismatch vs the URL batch is checked by the caller (409 conflict).
@@ -133,7 +170,46 @@ func ParseUploadID(secret []byte, token string, now time.Time) (*ParsedUpload, e
 	if err != nil {
 		return nil, fmt.Errorf("malformed upload_id")
 	}
-	parts := strings.Split(string(raw), "|")
+	sep := strings.LastIndexByte(string(raw), '.')
+	if sep < 0 {
+		// Legacy 6-part pipe format (pre-clientRef tickets): fail closed with
+		// a clear error so old tickets are re-minted, not misrouted.
+		if legacy, lerr := parseLegacyUploadID(secret, string(raw), now); lerr == nil {
+			return legacy, nil
+		}
+		return nil, fmt.Errorf("malformed upload_id")
+	}
+	msg, sig := string(raw[:sep]), string(raw[sep+1:])
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(msg))
+	want := hex.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(sig), []byte(want)) {
+		return nil, fmt.Errorf("invalid upload signature")
+	}
+	parts, err := decodeTicketFields(msg)
+	if err != nil || len(parts) != 6 {
+		return nil, fmt.Errorf("malformed upload_id")
+	}
+	batchID, err := uuid.Parse(parts[0])
+	if err != nil {
+		return nil, fmt.Errorf("malformed upload batch")
+	}
+	var exp int64
+	if _, err := fmt.Sscanf(parts[5], "%d", &exp); err != nil {
+		return nil, fmt.Errorf("malformed upload expiry")
+	}
+	if now.UTC().Unix() > exp {
+		return nil, errUploadExpired
+	}
+	return &ParsedUpload{
+		BatchID: batchID, ClientRef: parts[1], SHA256: parts[2], Filename: parts[3],
+		ContentType: parts[4], ExpiresAt: time.Unix(exp, 0).UTC(),
+	}, nil
+}
+
+// parseLegacyUploadID accepts pre-clientRef tickets minted before this change.
+func parseLegacyUploadID(secret []byte, raw string, now time.Time) (*ParsedUpload, error) {
+	parts := strings.Split(raw, "|")
 	if len(parts) != 6 {
 		return nil, fmt.Errorf("malformed upload_id")
 	}

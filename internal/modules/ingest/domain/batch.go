@@ -74,3 +74,12 @@ func NewBatch(name string, grouping Grouping, tags []string, schemaID, createdBy
 
 // CanAcceptUploads reports whether new files may still be added.
 func (b *Batch) CanAcceptUploads() bool { return b.Status == BatchOpen }
+
+// Close moves an open batch into processing (uploads/complete close_batch).
+func (b *Batch) Close() error {
+	if b.Status != BatchOpen {
+		return &kernel.ValidationError{Detail: "batch is not open", Fields: []kernel.FieldError{{Field: "status", Code: "invalid_state", Message: string(b.Status)}}}
+	}
+	b.Status = BatchProcessing
+	return nil
+}
