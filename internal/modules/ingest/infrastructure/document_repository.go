@@ -170,6 +170,34 @@ func (r *DocumentRepository) ResetForReprocess(ctx context.Context, q postgres.Q
 	return nil
 }
 
+// FindByBatchAndTitle returns the folder document for by_folder grouping
+// (title = folder name), or kernel.ErrNotFound when absent.
+func (r *DocumentRepository) FindByBatchAndTitle(ctx context.Context, q postgres.Querier, batchID uuid.UUID, title string) (*domain.Document, error) {
+	var id uuid.UUID
+	err := q.QueryRow(ctx, `SELECT id FROM documents WHERE batch_id = $1 AND filename = $2 LIMIT 1`, batchID, title).Scan(&id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, kernel.ErrNotFound
+		}
+		return nil, err
+	}
+	return r.Get(ctx, id)
+}
+
+// AppendPage merges another file into a by_folder document: bumps page_count
+// and size, keeps the earliest upload's sha/object (page images land under
+// pages/{doc}/{n}.png at preprocess time).
+func (r *DocumentRepository) AppendPage(ctx context.Context, q postgres.Querier, id uuid.UUID, sizeBytes int64) (*domain.Document, error) {
+	tag, err := q.Exec(ctx, `UPDATE documents SET page_count = COALESCE(page_count,1) + 1, size_bytes = size_bytes + $2, updated_at = now() WHERE id = $1`, id, sizeBytes)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, kernel.ErrNotFound
+	}
+	return r.Get(ctx, id)
+}
+
 // GetPage returns one page with OCR lines decoded.
 func (r *DocumentRepository) GetPage(ctx context.Context, documentID uuid.UUID, pageNo int) (*domain.PageView, error) {
 	var v domain.PageView

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	ingestjobs "docarchive/internal/modules/ingest/transport/jobs"
 	ocrapp "docarchive/internal/modules/ocr/application"
 	registryapp "docarchive/internal/modules/registry/application"
 	registryinfra "docarchive/internal/modules/registry/infrastructure"
@@ -98,7 +99,19 @@ var (
 	_ registryapp.Enqueuer    = exportEnqueuer{}
 	_ registryapp.ObjectStore = objectStore{}
 	_ ocrapp.ObjectStore      = ocrObjectStore{}
+	_ ingestjobs.CaseUpserter = registryCaseUpserter{}
 )
+
+// registryCaseUpserter adapts the registry CaseRepository to the ingest
+// registry-import job port (field names differ; mapping lives here).
+type registryCaseUpserter struct {
+	repo *registryinfra.CaseRepository
+}
+
+// UpsertRegistryRow implements ingestjobs.CaseUpserter.
+func (a registryCaseUpserter) UpsertRegistryRow(ctx context.Context, q postgres.Querier, row ingestjobs.RegistryRow) error {
+	return a.repo.UpsertRegistryRow(ctx, q, row.CaseNumber, row.Applicant, row.ApplicantBIN, row.FiledAt, row.Counterparty)
+}
 
 // ocrObjectStore adapts the platform S3 client to the OCR ObjectStore port
 // (Get for originals, Put for page images + ocr/*.json artifacts).
@@ -114,6 +127,12 @@ func (s ocrObjectStore) Get(ctx context.Context, key string) ([]byte, error) {
 // Put implements ocrapp.ObjectStore.
 func (s ocrObjectStore) Put(ctx context.Context, key, contentType string, body []byte) error {
 	return s.client.Put(ctx, key, contentType, body)
+}
+
+// ocrObjectStoreAsGet exposes the Get-only surface for the registry-import
+// job handler (which only downloads the staged xlsx).
+func ocrObjectStoreAsGet(client *storage.Client) ingestjobs.ObjectStore {
+	return ocrObjectStore{client: client}
 }
 
 // linkCaseAdapter implements extraction CaseLinker via the registry case

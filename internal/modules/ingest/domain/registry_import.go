@@ -8,9 +8,9 @@ import (
 
 // RegistryMapping is the validated column mapping for POST .../registry-import.
 type RegistryMapping struct {
-	Sheet     string
-	HeaderRow int
-	Columns   map[string]string // logical field -> 1-based column letter or header name
+	Sheet     string            `json:"sheet"`
+	HeaderRow int               `json:"header_row"`
+	Columns   map[string]string `json:"columns"` // logical field -> 1-based column letter or header name
 }
 
 // RequiredRegistryFields are the logical fields an import must map.

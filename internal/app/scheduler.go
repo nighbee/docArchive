@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	reviewinfra "docarchive/internal/modules/review/infrastructure"
 	"docarchive/internal/platform/queue"
 )
 
@@ -34,6 +35,12 @@ func runScheduler(ctx context.Context, d Deps) error {
 			}
 			if _, err := d.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < now() - interval '24 hours'`); err != nil && ctx.Err() == nil {
 				log.Error("purge idempotency keys", "err", err)
+			}
+			// Sweep expired review leases (backstop; lazy expiry covers reads).
+			if n, err := reviewinfra.NewReviewRepository(d.Pool).SweepExpired(ctx, time.Now()); err != nil && ctx.Err() == nil {
+				log.Error("sweep expired review leases", "err", err)
+			} else if n > 0 {
+				log.Info("released expired review leases", "count", n)
 			}
 			// Purge orphan MinIO tmp/* objects older than 7 days (backend
 			// plan §7.3). Best-effort: list + delete, never fail the tick.

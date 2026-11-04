@@ -69,6 +69,14 @@ func (s *stubDocRepo) Get(_ context.Context, _ uuid.UUID) (*domain.Document, err
 	return nil, kernel.ErrNotFound
 }
 
+func (s *stubDocRepo) FindByBatchAndTitle(_ context.Context, _ postgres.Querier, _ uuid.UUID, _ string) (*domain.Document, error) {
+	return nil, kernel.ErrNotFound
+}
+
+func (s *stubDocRepo) AppendPage(_ context.Context, _ postgres.Querier, _ uuid.UUID, _ int64) (*domain.Document, error) {
+	return nil, kernel.ErrNotFound
+}
+
 func (s *stubDocRepo) List(_ context.Context, _ application.DocumentFilter) ([]domain.Document, string, error) {
 	return nil, "", nil
 }
@@ -301,7 +309,7 @@ func TestRegistryImport_MissingFile400(t *testing.T) {
 func TestRegistryImport_NonXLSX415(t *testing.T) {
 	fx := newIngestFixture(t)
 	body, ctype := newMultipartBody(t,
-		map[string]string{"mapping": `{"Sheet":"Reestr","HeaderRow":1,"Columns":{"case_number":"A","applicant_name":"B"}}`},
+		map[string]string{"mapping": `{"sheet":"Reestr","header_row":1,"columns":{"case_number":"A","applicant_name":"B"}}`},
 		"file", "r.txt", []byte("hello"))
 	got, _ := doIngest(t, fx.app, http.MethodPost, "/api/v1/batches/"+fx.batchID.String()+"/registry-import", ctype, body.Bytes())
 	if got != 415 {
@@ -313,7 +321,7 @@ func TestRegistryImport_Accepted202(t *testing.T) {
 	fx := newIngestFixture(t)
 	zipMagic := append([]byte("PK\x03\x04"), make([]byte, 64)...)
 	body, ctype := newMultipartBody(t,
-		map[string]string{"mapping": `{"Sheet":"Reestr","HeaderRow":1,"Columns":{"case_number":"A","applicant_name":"B"}}`},
+		map[string]string{"mapping": `{"sheet":"Reestr","header_row":1,"columns":{"case_number":"A","applicant_name":"B"}}`},
 		"file", "r.xlsx", zipMagic)
 	got, respBody := doIngest(t, fx.app, http.MethodPost, "/api/v1/batches/"+fx.batchID.String()+"/registry-import", ctype, body.Bytes())
 	if got != 202 {

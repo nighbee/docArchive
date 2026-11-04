@@ -30,14 +30,21 @@ type Deps struct {
 }
 
 // New wires the repository, service and transport. Pass the registry module's
-// StatsInvalidator so approve clears the cached stats summary.
+// StatsInvalidator so approve clears the cached stats summary, and its
+// CaseRefresher so approve updates the registry row.
 func New(d Deps, reg *registry.Module) *Module {
 	repo := infrastructure.NewReviewRepository(d.Pool)
 	stats := d.Stats
-	if stats == nil && reg != nil {
-		stats = reg.StatsInvalidator()
+	cases := d.Cases
+	if reg != nil {
+		if stats == nil {
+			stats = reg.StatsInvalidator()
+		}
+		if cases == nil {
+			cases = reg.CaseRefresher()
+		}
 	}
-	svc := application.NewService(repo, d.Pool, d.Audit, d.Cases, stats)
+	svc := application.NewService(repo, d.Pool, d.Audit, cases, stats)
 	return &Module{Service: svc, http: reviewhttp.NewHandler(svc)}
 }
 

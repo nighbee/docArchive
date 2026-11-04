@@ -78,11 +78,12 @@ func (f *fakeUploadBatchRepo) Close(_ context.Context, id uuid.UUID) error {
 type fakeUploadDocRepo struct {
 	bySHA       map[string]*domain.Document
 	byID        map[uuid.UUID]*domain.Document
+	byTitle     map[string]*domain.Document
 	createCalls int
 }
 
 func newFakeUploadDocRepo() *fakeUploadDocRepo {
-	return &fakeUploadDocRepo{bySHA: map[string]*domain.Document{}, byID: map[uuid.UUID]*domain.Document{}}
+	return &fakeUploadDocRepo{bySHA: map[string]*domain.Document{}, byID: map[uuid.UUID]*domain.Document{}, byTitle: map[string]*domain.Document{}}
 }
 
 func (f *fakeUploadDocRepo) Get(_ context.Context, id uuid.UUID) (*domain.Document, error) {
@@ -116,7 +117,32 @@ func (f *fakeUploadDocRepo) Create(_ context.Context, _ postgres.Querier, d *dom
 	cp := *d
 	f.bySHA[key] = &cp
 	f.byID[d.ID] = &cp
+	f.byTitle[d.BatchID.String()+"\x00"+d.Filename] = &cp
 	return nil
+}
+
+func (f *fakeUploadDocRepo) FindByBatchAndTitle(_ context.Context, _ postgres.Querier, batchID uuid.UUID, title string) (*domain.Document, error) {
+	if d, ok := f.byTitle[batchID.String()+"\x00"+title]; ok {
+		cp := *d
+		return &cp, nil
+	}
+	return nil, kernel.ErrNotFound
+}
+
+func (f *fakeUploadDocRepo) AppendPage(_ context.Context, _ postgres.Querier, id uuid.UUID, sizeBytes int64) (*domain.Document, error) {
+	d, ok := f.byID[id]
+	if !ok {
+		return nil, kernel.ErrNotFound
+	}
+	n := 1
+	if d.PageCount != nil {
+		n = *d.PageCount
+	}
+	n++
+	d.PageCount = &n
+	d.SizeBytes += sizeBytes
+	cp := *d
+	return &cp, nil
 }
 
 func (f *fakeUploadDocRepo) UpdateDocType(_ context.Context, _ postgres.Querier, _ uuid.UUID, _ int, _ string, _ *uuid.UUID) (*domain.Document, error) {
@@ -434,6 +460,56 @@ func TestCompleteUploadsCloseBatch(t *testing.T) {
 	}
 }
 
+func TestCompleteUploadsByFolderMergesIntoOneDocument(t *testing.T) {
+	// P0: by_folder must create ONE document per folder, not one per file.
+	ctx := context.Background()
+	b := openBatch()
+	b.Grouping = domain.GroupByFolder
+	svc, _, docs, objs, ec := newUploadServiceHarness(b)
+	mkToken := func(clientRef, filename, body string) string {
+		sum := shaOf([]byte(body))
+		uf := domain.UploadFile{ClientRef: clientRef, Filename: filename, Size: int64(len(body)), ContentType: "application/pdf", SHA256: sum}
+		return domain.MintUploadID([]byte("test-secret-32-bytes-long-12345678"), b.ID, uf, time.Now())
+	}
+	t1 := mkToken("1245-21/договор.pdf", "договор.pdf", "%PDF file one.........")
+	t2 := mkToken("1245-21/заявление.jpg", "заявление.jpg", "%PDF file two.........")
+	objs.blobs[uploadObjectKey(b.ID, "1245-21/договор.pdf", "договор.pdf")] = []byte("%PDF file one.........")
+	objs.blobs[uploadObjectKey(b.ID, "1245-21/заявление.jpg", "заявление.jpg")] = []byte("%PDF file two.........")
+	res, err := svc.CompleteUploads(ctx, b.ID, []string{t1, t2}, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.Accepted != 2 {
+		t.Fatalf("both files accepted, got %+v", res)
+	}
+	if res.DocumentsCreated != 1 {
+		t.Fatalf("by_folder must create exactly 1 document, got %d", res.DocumentsCreated)
+	}
+	if ec.calls != 1 {
+		t.Fatalf("one preprocess job for the merged doc, got %d", ec.calls)
+	}
+	if docs.createCalls != 1 {
+		t.Fatalf("one Create call, got %d", docs.createCalls)
+	}
+	// Folder document carries the folder title and 2 pages.
+	var folderDoc *domain.Document
+	for _, d := range docs.byID {
+		folderDoc = d
+	}
+	if folderDoc == nil {
+		t.Fatal("no document created")
+	}
+	if folderDoc.Filename != "1245-21" {
+		t.Fatalf("folder doc title = %q, want folder name", folderDoc.Filename)
+	}
+	if folderDoc.PageCount == nil || *folderDoc.PageCount != 2 {
+		t.Fatalf("folder doc must have 2 pages, got %+v", folderDoc.PageCount)
+	}
+	if folderDoc.SizeBytes != int64(len("%PDF file one.........")+len("%PDF file two.........")) {
+		t.Fatalf("folder doc size must sum both files, got %d", folderDoc.SizeBytes)
+	}
+}
+
 // --- StoreMultipart ---
 
 func TestStoreMultipartValidation(t *testing.T) {
@@ -518,7 +594,7 @@ func stagedWithBytes(name string, body []byte) StagedUpload {
 	}}
 }
 
-const validMappingJSON = `{"Sheet":"Reestr","HeaderRow":1,"Columns":{"case_number":"A","applicant_name":"B"}}`
+const validMappingJSON = `{"sheet":"Reestr","header_row":1,"columns":{"case_number":"A","applicant_name":"B"}}`
 
 func TestStageRegistryImportValidation(t *testing.T) {
 	ctx := context.Background()
@@ -533,7 +609,7 @@ func TestStageRegistryImportValidation(t *testing.T) {
 	})
 	t.Run("missing required columns 422", func(t *testing.T) {
 		svc, _, _, _, _ := newUploadServiceHarness(b)
-		_, err := svc.StageRegistryImport(ctx, b.ID, stagedWithBytes("r.xlsx", []byte("PK\x03\x04xx")), `{"Sheet":"Reestr","HeaderRow":1,"Columns":{"case_number":"A"}}`)
+		_, err := svc.StageRegistryImport(ctx, b.ID, stagedWithBytes("r.xlsx", []byte("PK\x03\x04xx")), `{"sheet":"Reestr","header_row":1,"columns":{"case_number":"A"}}`)
 		if err == nil {
 			t.Fatal("want validation error for missing applicant_name")
 		}

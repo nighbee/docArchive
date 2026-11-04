@@ -30,7 +30,9 @@ type DocumentRepository interface {
 	Get(ctx context.Context, id uuid.UUID) (*domain.Document, error)
 	List(ctx context.Context, f DocumentFilter) ([]domain.Document, string, error)
 	GetBySHA256(ctx context.Context, shaHex string) (*domain.Document, error)
+	FindByBatchAndTitle(ctx context.Context, q postgres.Querier, batchID uuid.UUID, title string) (*domain.Document, error)
 	Create(ctx context.Context, q postgres.Querier, d *domain.Document) error
+	AppendPage(ctx context.Context, q postgres.Querier, id uuid.UUID, sizeBytes int64) (*domain.Document, error)
 	UpdateDocType(ctx context.Context, q postgres.Querier, id uuid.UUID, expectedVersion int, docType string, caseID *uuid.UUID) (*domain.Document, error)
 	ResetForReprocess(ctx context.Context, q postgres.Querier, id uuid.UUID, to domain.DocumentStatus) error
 	GetPage(ctx context.Context, documentID uuid.UUID, pageNo int) (*domain.PageView, error)

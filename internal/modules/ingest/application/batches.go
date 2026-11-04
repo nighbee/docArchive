@@ -114,7 +114,10 @@ func (s *Service) PatchDocument(ctx context.Context, id uuid.UUID, expectedVersi
 	return updated, nil
 }
 
-// Reprocess resets the document and enqueues the pipeline from fromStep.
+// Reprocess resets the document and enqueues the pipeline from fromStep:
+// preprocess/ocr restart at preprocess, classify at ocr_done→classify,
+// extract at classified→extract (downstream rows are kept; workers overwrite
+// them, preserving history).
 func (s *Service) Reprocess(ctx context.Context, id uuid.UUID, fromStep string) (*ReprocessResult, error) {
 	if s.docs == nil || s.pool == nil {
 		return nil, kernel.Internal("documents store not wired")
@@ -123,14 +126,27 @@ func (s *Service) Reprocess(ctx context.Context, id uuid.UUID, fromStep string) 
 	if err != nil {
 		return nil, err
 	}
+	kind := queue.KindPreprocess
+	switch fromStep {
+	case "preprocess", "ocr":
+		kind = queue.KindPreprocess
+	case "classify":
+		kind = queue.KindClassify
+	case "extract":
+		kind = queue.KindExtract
+	}
+	var jobID int64
 	err = postgres.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.docs.ResetForReprocess(ctx, tx, id, to); err != nil {
 			return err
 		}
-		return queue.Enqueue(ctx, tx, queue.KindPreprocess, map[string]string{"document_id": id.String()}, "reprocess:"+fromStep+":"+id.String())
+		if err := queue.Enqueue(ctx, tx, kind, map[string]string{"document_id": id.String()}, "reprocess:"+fromStep+":"+id.String()); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT id FROM jobs WHERE dedup_key = $1`, "reprocess:"+fromStep+":"+id.String()).Scan(&jobID)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &ReprocessResult{DocumentID: id, Status: to}, nil
+	return &ReprocessResult{DocumentID: id, Status: to, JobID: jobID}, nil
 }

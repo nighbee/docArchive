@@ -524,8 +524,37 @@ func itoa(i int) string {
 	}
 	return "1" + string(rune('0'+i-10))
 }
+
 func (r *CaseRepository) AttachDocument(ctx context.Context, q postgres.Querier, docID, caseID uuid.UUID) error {
 	_, err := q.Exec(ctx, `UPDATE documents SET case_id = $2, updated_at = now() WHERE id = $1`, docID, caseID)
+	return err
+}
+
+// UpsertRegistryRow inserts a case from a registry-import row or merges it
+// into the existing row with the same case_number (import never deletes:
+// only fills empty columns, never overwrites filled ones).
+func (r *CaseRepository) UpsertRegistryRow(ctx context.Context, q postgres.Querier, caseNumber, applicant, applicantBIN, filedAt, counterparty string) error {
+	var id uuid.UUID
+	err := q.QueryRow(ctx, `SELECT id FROM cases WHERE case_number = $1`, caseNumber).Scan(&id)
+	if err != nil && !isNoRows(err) {
+		return err
+	}
+	applicantJSON, _ := json.Marshal(map[string]any{"name": applicant, "bin": nilIfEmpty(applicantBIN)})
+	counterpartyJSON, _ := json.Marshal(map[string]any{"name": counterparty})
+	if isNoRows(err) {
+		_, err = q.Exec(ctx, `
+			INSERT INTO cases (case_number, applicant, counterparty, filed_at)
+			VALUES (NULLIF($1,''), $2::jsonb, $3::jsonb, NULLIF($4,'')::date)`,
+			caseNumber, string(applicantJSON), string(counterpartyJSON), filedAt)
+		return err
+	}
+	_, err = q.Exec(ctx, `
+		UPDATE cases SET
+			applicant = CASE WHEN applicant IS NULL OR applicant->>'name' = '' THEN $2::jsonb ELSE applicant END,
+			counterparty = CASE WHEN counterparty IS NULL OR counterparty->>'name' = '' THEN $3::jsonb ELSE counterparty END,
+			filed_at = COALESCE(filed_at, NULLIF($4,'')::date),
+			updated_at = now()
+		WHERE id = $1`, id, string(applicantJSON), string(counterpartyJSON), filedAt)
 	return err
 }
 

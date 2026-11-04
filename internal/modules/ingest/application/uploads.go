@@ -120,6 +120,12 @@ func (s *UploadService) RequestUploads(ctx context.Context, batchID uuid.UUID, f
 	return out, nil
 }
 
+// pendingUpload is one verified ticket awaiting document creation.
+type pendingUpload struct {
+	token  string
+	parsed *domain.ParsedUpload
+}
+
 // CompleteUploads verifies objects + sha, creates documents, enqueues preprocess.
 func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, uploadIDs []string, closeBatch bool) (*domain.CompleteResult, error) {
 	b, err := s.batches.Get(ctx, batchID)
@@ -128,11 +134,7 @@ func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, 
 	}
 	now := time.Now()
 	res := &domain.CompleteResult{BatchID: batchID}
-	type pending struct {
-		token  string
-		parsed *domain.ParsedUpload
-	}
-	var pend []pending
+	var pend []pendingUpload
 	for _, tok := range uploadIDs {
 		p, err := domain.ParseUploadID(s.hmac, tok, now)
 		if err != nil {
@@ -142,16 +144,17 @@ func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, 
 		if p.BatchID != batchID {
 			return nil, kernel.BadRequest("upload ticket belongs to another batch")
 		}
-		pend = append(pend, pending{token: tok, parsed: p})
+		pend = append(pend, pendingUpload{token: tok, parsed: p})
 	}
 	// Group-aware completion: one_file_one_doc creates one document per
 	// upload; by_folder merges uploads whose clientRef shares a folder
-	// prefix ("1245-21/договор.pdf" + "1245-21/заявление.jpg" → one
-	// document, pages ordered by filename). Merging is idempotent: the
-	// folder document is found by (batch_id, folder) and extra pages are
-	// appended via update (page_count bump); per-file sha still verified.
-	folders := map[string][]pending{}
-	var singles []pending
+	// prefix ("1245-21/договор.pdf" + "1245-21/заявление.jpg" → ONE document
+	// titled with the folder, pages ordered by filename). Merging is
+	// idempotent: the folder document is found by (batch_id, folder title);
+	// the first file creates it, later files AppendPage (page_count bump).
+	// Per-file sha is still verified before any merge.
+	folders := map[string][]pendingUpload{}
+	var singles []pendingUpload
 	for _, p := range pend {
 		if b.Grouping == domain.GroupByFolder {
 			if folder, ok := folderOf(p.parsed.ClientRef); ok {
@@ -161,7 +164,7 @@ func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, 
 		}
 		singles = append(singles, p)
 	}
-	completeOne := func(p pending, folder string) error {
+	completeOne := func(p pendingUpload, folder string) error {
 		key := uploadObjectKey(batchID, p.parsed.ClientRef, p.parsed.Filename)
 		raw, err := s.objs.Get(ctx, key)
 		if err != nil {
@@ -173,13 +176,12 @@ func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, 
 			res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: p.token, Code: "checksum_mismatch"})
 			return nil
 		}
-		title := domain.SanitizeFilename(p.parsed.Filename)
 		if folder != "" {
-			title = folder
+			return s.completeFolderFile(ctx, batchID, folder, p, raw, res)
 		}
 		d := &domain.Document{
 			ID: uuid.New(), BatchID: batchID, Status: domain.DocUploaded,
-			SHA256: strings.ToLower(p.parsed.SHA256), Filename: title,
+			SHA256: strings.ToLower(p.parsed.SHA256), Filename: domain.SanitizeFilename(p.parsed.Filename),
 			ContentType: p.parsed.ContentType, SizeBytes: int64(len(raw)), ObjectKey: key,
 		}
 		if err := s.docs.Create(ctx, s.pool, d); err != nil {
@@ -221,6 +223,55 @@ func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, 
 		}
 	}
 	return res, nil
+}
+
+// completeFolderFile merges one verified file into its folder document:
+// first file creates the folder document (title = folder, sha/object of the
+// first file, page_count 1); later files AppendPage (count/size bump) and
+// share the single preprocess job (dedup_key on the document id keeps it
+// idempotent across retries and duplicate complete() calls).
+func (s *UploadService) completeFolderFile(ctx context.Context, batchID uuid.UUID, folder string, p pendingUpload, raw []byte, res *domain.CompleteResult) error {
+	title := domain.SanitizeFilename(folder)
+	if existing, err := s.docs.FindByBatchAndTitle(ctx, s.pool, batchID, title); err == nil && existing != nil {
+		if _, err := s.docs.AppendPage(ctx, s.pool, existing.ID, int64(len(raw))); err != nil {
+			return err
+		}
+		res.Accepted++
+		return nil
+	} else if err != nil && kernel.CodeOf(err) != kernel.CodeNotFound {
+		return err
+	}
+	d := &domain.Document{
+		ID: uuid.New(), BatchID: batchID, Status: domain.DocUploaded,
+		SHA256: strings.ToLower(p.parsed.SHA256), Filename: title,
+		ContentType: p.parsed.ContentType, SizeBytes: int64(len(raw)),
+		ObjectKey: uploadObjectKey(batchID, p.parsed.ClientRef, p.parsed.Filename),
+		PageCount: intPtr(1),
+	}
+	if err := s.docs.Create(ctx, s.pool, d); err != nil {
+		// Lost race: another complete() created the folder doc concurrently.
+		if kernel.CodeOf(err) == kernel.CodeDuplicateDocument {
+			if existing, ferr := s.docs.FindByBatchAndTitle(ctx, s.pool, batchID, title); ferr == nil && existing != nil {
+				if _, aerr := s.docs.AppendPage(ctx, s.pool, existing.ID, int64(len(raw))); aerr != nil {
+					return aerr
+				}
+				res.Accepted++
+				return nil
+			}
+		}
+		if kernel.CodeOf(err) == kernel.CodeDuplicateDocument {
+			res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: p.token, Code: "duplicate_document"})
+			return nil
+		}
+		return err
+	}
+	res.Accepted++
+	res.DocumentsCreated++
+	if s.enqueuer != nil {
+		payload := map[string]string{"document_id": d.ID.String()}
+		_ = s.enqueuer(ctx, s.pool, queue.KindPreprocess, payload, "preprocess:"+d.ID.String())
+	}
+	return nil
 }
 
 // folderOf splits "folder/rest/of/path" clientRefs for by_folder grouping.
@@ -335,6 +386,8 @@ func (s *UploadService) StoreMultipart(ctx context.Context, batchID uuid.UUID, f
 }
 
 func itoa(i int) string { return fmt.Sprintf("%d", i) }
+
+func intPtr(n int) *int { return &n }
 
 func sniffContentType(name string) string {
 	lower := strings.ToLower(name)
