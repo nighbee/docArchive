@@ -171,15 +171,20 @@ func ParseUploadID(secret []byte, token string, now time.Time) (*ParsedUpload, e
 		return nil, fmt.Errorf("malformed upload_id")
 	}
 	sep := strings.LastIndexByte(string(raw), '.')
-	if sep < 0 {
-		// Legacy 6-part pipe format (pre-clientRef tickets): fail closed with
-		// a clear error so old tickets are re-minted, not misrouted.
-		if legacy, lerr := parseLegacyUploadID(secret, string(raw), now); lerr == nil {
-			return legacy, nil
+	if sep >= 0 {
+		if parsed, perr := parseNewUploadID(secret, string(raw[:sep]), string(raw[sep+1:]), now); perr == nil {
+			return parsed, nil
 		}
-		return nil, fmt.Errorf("malformed upload_id")
+		// Fall through to legacy: filenames may contain "." so the last-dot
+		// split can misfire on old pipe-format tickets.
 	}
-	msg, sig := string(raw[:sep]), string(raw[sep+1:])
+	if legacy, lerr := parseLegacyUploadID(secret, string(raw), now); lerr == nil {
+		return legacy, nil
+	}
+	return nil, fmt.Errorf("malformed upload_id")
+}
+
+func parseNewUploadID(secret []byte, msg, sig string, now time.Time) (*ParsedUpload, error) {
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte(msg))
 	want := hex.EncodeToString(mac.Sum(nil))

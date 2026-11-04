@@ -120,3 +120,56 @@ func TestCaseETag(t *testing.T) {
 	}
 	_ = uuid.New
 }
+
+// --- TDD edge cases: patch validation, search, link matching (TC-SRCH, TC-EXT, TC-EDGE) ---
+
+func TestValidatePatchValueEdges(t *testing.T) {
+	tests := []struct {
+		name    string
+		field   string
+		value   any
+		wantErr bool
+	}{
+		{name: "empty outcome clears (registry allows unset)", field: "outcome", value: "", wantErr: false},
+		{name: "whitespace BIN rejected", field: "applicant_bin", value: "   ", wantErr: true},
+		{name: "BIN with dashes rejected", field: "bin", value: "1234-56789012", wantErr: true},
+		{name: "non-string BIN rejected", field: "bin", value: 123456789012, wantErr: true},
+		{name: "leap-day date ok", field: "contract_date", value: "2024-02-29", wantErr: false},
+		{name: "non-leap Feb29 rejected", field: "contract_date", value: "2023-02-29", wantErr: true},
+		{name: "datetime rejected (date only)", field: "filed_at", value: "2024-01-01T00:00:00Z", wantErr: true},
+		{name: "unknown field passes through", field: "custom_note", value: "anything", wantErr: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := ValidatePatchValue(tt.field, tt.value); (err != nil) != tt.wantErr {
+				t.Fatalf("ValidatePatchValue(%q, %v) err = %v, wantErr %v", tt.field, tt.value, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestSearchPhraseEdges(t *testing.T) {
+	tests := []struct {
+		name     string
+		q        string
+		isPhrase bool
+		body     string
+	}{
+		{name: "empty query not phrase", q: "", isPhrase: false, body: ""},
+		{name: "spaces only not phrase", q: "   ", isPhrase: false, body: ""},
+		{name: "empty quotes not phrase", q: `""`, isPhrase: false, body: `""`},
+		{name: "inner quotes kept in body", q: `"a "b" c"`, isPhrase: true, body: `a "b" c`},
+		{name: "trailing quote is plain", q: `форс"`, isPhrase: false, body: `форс"`},
+		{name: "kazakh phrase", q: `"карантиндік шектеулер"`, isPhrase: true, body: "карантиндік шектеулер"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsPhrase(tt.q); got != tt.isPhrase {
+				t.Fatalf("IsPhrase(%q) = %v, want %v", tt.q, got, tt.isPhrase)
+			}
+			if got := PhraseBody(tt.q); got != tt.body {
+				t.Fatalf("PhraseBody(%q) = %q, want %q", tt.q, got, tt.body)
+			}
+		})
+	}
+}

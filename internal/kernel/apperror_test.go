@@ -135,3 +135,56 @@ func TestValidationErrorMapping(t *testing.T) {
 		t.Fatalf("detail lost: %q", DetailOf(err))
 	}
 }
+
+// --- TDD edge cases: error wrapping, sentinel identity, details (TC-SEC-01/02) ---
+
+func TestErrorWrappingKeepsCode(t *testing.T) {
+	// Deeply wrapped sentinels must keep their code through fmt.Errorf %w chains.
+	err := fmt.Errorf("outer: %w", fmt.Errorf("middle: %w", ErrNotFound))
+	if CodeOf(err) != CodeNotFound || StatusOf(err) != 404 {
+		t.Fatalf("wrapped not-found = %s %d", CodeOf(err), StatusOf(err))
+	}
+	// Wrapped validation keeps fields.
+	verr := fmt.Errorf("ctx: %w", ValidationFailed("bad", []FieldError{{Field: "bin", Code: "format", Message: "12 digits"}}))
+	if CodeOf(verr) != CodeValidationFailed {
+		t.Fatalf("wrapped validation code = %s", CodeOf(verr))
+	}
+	if got := ValidationFields(verr); len(got) != 1 || got[0].Field != "bin" {
+		t.Fatalf("wrapped validation fields lost: %+v", got)
+	}
+}
+
+func TestAppErrorDetailsSurvive(t *testing.T) {
+	// BOLA path (TC-SEC-02): service maps missing scope to NotFound; handler
+	// attaches the real scope in details for audit without leaking it.
+	err := NotFound("resource not found").WithDetails(map[string]any{"need": "documents:read"})
+	var ae *AppError
+	if !errors.As(err, &ae) {
+		t.Fatalf("WithDetails must stay *AppError, got %T", err)
+	}
+	if ae.Details["need"] != "documents:read" {
+		t.Fatalf("details lost: %+v", ae.Details)
+	}
+	if CodeOf(err) != CodeNotFound {
+		t.Fatalf("details must not change code: %s", CodeOf(err))
+	}
+}
+
+func TestAllProblemCodesHaveStatus(t *testing.T) {
+	// Every machine code in the contract must map to a non-zero HTTP status.
+	codes := []ErrorCode{
+		CodeBadRequest, CodeUnauthorized, CodeForbidden, CodeNotFound,
+		CodeConflict, CodeInvalidState, CodePreconditionFailed,
+		CodePreconditionRequired, CodePayloadTooLarge, CodeUnsupportedMediaType,
+		CodeValidationFailed, CodeRequiredFieldsMissing, CodeChecksumMismatch,
+		CodeAccountLocked, CodeRateLimited, CodeInternalError,
+		CodeDependencyUnavailable, CodeInvalidCredentials, CodeRefreshInvalid,
+		CodeRefreshReused, CodeTaskAlreadyClaimed, CodeTaskNotClaimedByYou,
+		CodeDuplicateDocument,
+	}
+	for _, c := range codes {
+		if st := StatusOf(NewAppError(c, "x")); st < 400 || st > 599 {
+			t.Fatalf("code %q maps to bad status %d", c, st)
+		}
+	}
+}

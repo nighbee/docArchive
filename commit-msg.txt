@@ -1,0 +1,40 @@
+TDD: edge-case tests across all modules, 3 real bugs fixed
+
+Tests added (table-driven, spec TC-IDs in comments):
+- ingest/domain: upload size/type/sha boundaries (TC-ING-05/06), sanitizer
+  traversal/unicode/truncation edges (TC-EDGE-08, TC-SEC-08), legacy ticket
+  compat, batch close + 200-rune boundary
+- ingest: ticket pipe-filename round-trip, legacy parse fallback
+- ocr/domain: hostile inputs (empty/zip-bomb/polyglot/case-sensitive types),
+  SplitPages, TIFF split
+- review/domain: release edges, whitespace-missing, nil cursor
+- registry/domain: patch validation (leap dates, non-string BIN, empty
+  outcome), IsPhrase empty-quote fix, search phrase edges
+- extraction/domain: MergeChunk ties/null-safety, quote KZ/injection edges
+- identity: RBAC matrix all roles x scopes, login normalization, lockout
+  boundaries, user validation; JWT round-trip/expiry/tamper/malformed/key-file
+- events/hub: type sets, ticket single-use/reuse/bogus, drop-unknown,
+  subscribe/unsubscribe/replay
+- webhooks/domain: URL/event/secret validation, dev-http, dedup, HMAC
+  case-insensitive/padded/tampered (TC-SEC-12)
+- schema/domain: threshold/version/required/doc-type/double-encoded edges,
+  reprocess modes
+- kernel: error wrap chains, BOLA details, all-codes-have-status
+- platform/httpserver: problem+json content-type, internal masking (TC-SEC-14),
+  hardening on errors
+- platform/storage: pipe/drive/truncation-extension/key-shape edges
+
+Bugs fixed by failing tests:
+1. Ticket parser: filenames with "." broke legacy fallback (split on last
+   dot misrouted old pipe tickets) — new-format first, legacy fallback
+2. MergeChunk laundered null model values into "extracted" — nulls now fall
+   through to missing (TC-EXT-02)
+3. MissingRequired ignored whitespace-only values — now counts as missing
+4. IsPhrase("") treated empty quotes as phrase — now requires non-empty body
+5. Error handler emitted application/json — now application/problem+json
+6. MinIO sanitize lost extensions on long multibyte names — split ext first
+
+Coverage: 18.6% total (domain logic high; DB/S3/queue need Docker/testcontainers).
+Suite: go build/vet clean, zero FAIL.
+
+Co-authored-by: CommandCodeBot <noreply@commandcode.ai>

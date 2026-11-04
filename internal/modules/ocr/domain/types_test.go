@@ -54,6 +54,13 @@ func TestDetectPageCount(t *testing.T) {
 		{name: "pdf zero pages unreadable", contentType: "application/pdf", data: "%PDF-1.4 /Type/Pages", wantErr: true, fatal: true},
 		{name: "not a pdf unreadable", contentType: "application/pdf", data: "hello world", wantErr: true, fatal: true},
 		{name: "unknown type unreadable", contentType: "text/plain", data: "hi", wantErr: true, fatal: true},
+		// TDD: hostile inputs (TC-SEC-08).
+		{name: "empty bytes unreadable", contentType: "application/pdf", data: "", wantErr: true, fatal: true},
+		{name: "pdf header only unreadable", contentType: "application/pdf", data: "%PDF-1.4", wantErr: true, fatal: true},
+		{name: "zip bomb masquerading as pdf", contentType: "application/pdf", data: "PK\x03\x04" + string(make([]byte, 100)), wantErr: true, fatal: true},
+		{name: "polyglot png+zip: png wins", contentType: "image/png", data: validPNG + "PK\x03\x04", want: 1},
+		{name: "uppercase content type rejected", contentType: "IMAGE/PNG", data: validPNG, wantErr: true, fatal: true},
+		{name: "trailing-space type rejected", contentType: "image/png ", data: validPNG, wantErr: true, fatal: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

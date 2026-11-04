@@ -1,6 +1,11 @@
 package domain
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,5 +181,116 @@ func TestValidateRegistryMapping(t *testing.T) {
 	bad := RegistryMapping{HeaderRow: 0, Columns: map[string]string{}}
 	if err := ValidateRegistryMapping(bad); err == nil {
 		t.Fatal("want validation error")
+	}
+}
+
+// --- TDD edge cases: upload validation boundaries (TC-ING-05/06, TC-SEC-08) ---
+
+func TestValidateUploadFileBoundaries(t *testing.T) {
+	sha := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	base := UploadFile{ClientRef: "a", Filename: "scan.pdf", Size: 1,
+		ContentType: "application/pdf", SHA256: sha}
+	if err := ValidateUploadFile(base); err != nil {
+		t.Fatalf("size=1 must be valid: %v", err)
+	}
+	atMax := base
+	atMax.Size = MaxFileBytes
+	if err := ValidateUploadFile(atMax); err != nil {
+		t.Fatalf("size=MaxFileBytes must be valid: %v", err)
+	}
+	overMax := base
+	overMax.Size = MaxFileBytes + 1
+	if err := ValidateUploadFile(overMax); err == nil {
+		t.Fatal("want error for size=MaxFileBytes+1 (TC-ING-06)")
+	}
+	neg := base
+	neg.Size = -5
+	if err := ValidateUploadFile(neg); err == nil {
+		t.Fatal("want error for negative size")
+	}
+	for _, ct := range []string{"application/pdf", "image/jpeg", "image/png", "image/tiff"} {
+		ok := base
+		ok.ContentType = ct
+		if err := ValidateUploadFile(ok); err != nil {
+			t.Fatalf("allowlisted %q rejected: %v", ct, err)
+		}
+	}
+	for _, ct := range []string{"", "application/docx", "application/octet-stream", "text/plain", "IMAGE/JPEG"} {
+		bad := base
+		bad.ContentType = ct
+		if err := ValidateUploadFile(bad); err == nil {
+			t.Fatalf("want error for content-type %q (TC-ING-05)", ct)
+		}
+	}
+	for _, shaBad := range []string{"", "xyz", strings.Repeat("0", 63), strings.Repeat("0", 65), strings.ToUpper(sha), "g" + sha[1:]} {
+		bad := base
+		bad.SHA256 = shaBad
+		if err := ValidateUploadFile(bad); err == nil {
+			t.Fatalf("want error for sha %q", shaBad)
+		}
+	}
+	multi := base
+	multi.Filename = ".."
+	if err := ValidateUploadFile(multi); err != nil {
+		// ".." is non-empty so validation passes; sanitizer handles it (see below).
+		t.Fatalf("unexpected: %v", err)
+	}
+}
+
+func TestSanitizeFilenameEdges(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "path traversal stripped", in: "../../etc/passwd", want: "....etcpasswd"},
+		{name: "backslashes stripped", in: `a\b\c.pdf`, want: "abc.pdf"},
+		{name: "nul + control stripped", in: "a\x00\x1fb.pdf", want: "ab.pdf"},
+		{name: "dotdot becomes upload.bin", in: "..", want: "upload.bin"},
+		{name: "empty becomes upload.bin", in: "", want: "upload.bin"},
+		{name: "spaces-only becomes upload.bin", in: "   ", want: "upload.bin"},
+		{name: "cyrillic kept", in: "Договор Д-101.pdf", want: "Договор Д-101.pdf"},
+		{name: "emoji kept", in: "скан 📄.pdf", want: "скан 📄.pdf"},
+		{name: "spaces kept", in: "my scan 01.pdf", want: "my scan 01.pdf"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := SanitizeFilename(tt.in); got != tt.want {
+				t.Fatalf("got %q want %q", got, tt.want)
+			}
+		})
+	}
+	long := strings.Repeat("ф", 300) + ".pdf"
+	got := SanitizeFilename(long)
+	if n := len([]rune(got)); n != 200 {
+		t.Fatalf("long name must truncate to 200 runes, got %d (%q)", n, got)
+	}
+	if !strings.HasSuffix(got, ".pdf") {
+		t.Fatalf("truncation must keep the tail (extension): %q", got)
+	}
+}
+
+func TestLegacyTicketStillParses(t *testing.T) {
+	// Pre-clientRef pipe-format tickets must keep working (backward compat):
+	// build one by hand with the old "a|b|c|d|e|sig" layout.
+	secret := []byte("test-secret-32-bytes-long........")
+	batch := uuid.New()
+	sha := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	now := time.Now()
+	exp := now.Add(time.Minute).UTC().Unix()
+	msg := batch.String() + "|" + sha + "|old.pdf|application/pdf|" + itoa64(exp)
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(msg))
+	sig := hex.EncodeToString(mac.Sum(nil))
+	tok := base64.RawURLEncoding.EncodeToString([]byte(msg + "|" + sig))
+	got, err := ParseUploadID(secret, tok, now)
+	if err != nil {
+		t.Fatalf("legacy ticket must parse: %v", err)
+	}
+	if got.BatchID != batch || got.SHA256 != sha || got.Filename != "old.pdf" {
+		t.Fatalf("legacy round trip mismatch: %+v", got)
+	}
+	if got.ClientRef != "" {
+		t.Fatalf("legacy tickets carry no clientRef, got %q", got.ClientRef)
 	}
 }

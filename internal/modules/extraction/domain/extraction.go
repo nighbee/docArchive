@@ -55,11 +55,16 @@ func IsValidDate(s string) bool {
 
 // MergeChunk picks the winning value across chunked long-doc candidates:
 // max confidence among entries with a valid (grounded) quote. Ungrounded
-// entries only win when nothing grounded exists.
+// entries only win when nothing grounded exists. Null values are never
+// winners (TC-EXT-02: the model returning null means "absent", not a value;
+// surfacing it as extracted would launder a missing field into the registry).
 func MergeChunk(cands []FieldValue, grounded []bool) FieldValue {
 	best := -1
 	for i, c := range cands {
 		if i < len(grounded) && !grounded[i] {
+			continue
+		}
+		if c.Value == nil {
 			continue
 		}
 		if best < 0 || c.Confidence > cands[best].Confidence {
@@ -71,6 +76,9 @@ func MergeChunk(cands []FieldValue, grounded []bool) FieldValue {
 	}
 	best = -1
 	for i, c := range cands {
+		if c.Value == nil {
+			continue
+		}
 		if best < 0 || c.Confidence > cands[best].Confidence {
 			best = i
 		}

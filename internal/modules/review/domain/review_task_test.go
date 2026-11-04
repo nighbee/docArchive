@@ -194,3 +194,55 @@ func TestListCursorRoundTrip(t *testing.T) {
 		t.Fatalf("nil confidence cursor = (%v, %v), want (2.0, nil)", gotConf, err)
 	}
 }
+
+// --- TDD edge cases: claim/release/approve state machine (TC-REV-01..06) ---
+
+func TestTaskReleaseEdges(t *testing.T) {
+	owner := uuid.New()
+	now := time.Now()
+	// Release an open task: stays open (idempotent; service layer rejects
+	// stranger releases with 409, domain Release is unconditional reset).
+	open := Task{Status: StatusOpen}
+	open.Release(now)
+	if open.Status != StatusOpen || open.AssigneeID != nil {
+		t.Fatalf("release open must stay open: %+v", open)
+	}
+	// Release clears assignment + lease timestamps.
+	exp := now.Add(time.Minute)
+	claimed := Task{Status: StatusClaimed, AssigneeID: &owner, LeaseExpiresAt: &exp, ClaimedAt: &now}
+	claimed.Release(now.Add(time.Second))
+	if claimed.Status != StatusOpen || claimed.AssigneeID != nil || claimed.LeaseExpiresAt != nil || claimed.ClaimedAt != nil {
+		t.Fatalf("release must reset to open/unassigned/no-lease: %+v", claimed)
+	}
+	if !claimed.UpdatedAt.Equal(now.Add(time.Second)) {
+		t.Fatalf("release must bump UpdatedAt: %+v", claimed)
+	}
+	// A claimed task with an expired lease still releases cleanly.
+	past := now.Add(-time.Hour)
+	stale := Task{Status: StatusClaimed, AssigneeID: &owner, LeaseExpiresAt: &past}
+	stale.Release(now)
+	if stale.Status != StatusOpen {
+		t.Fatalf("stale release must reset: %+v", stale)
+	}
+}
+
+func TestMissingRequiredEdges(t *testing.T) {
+	empty := ExtractionSnapshot{RequiredFields: []string{"applicant"}}
+	if got := empty.MissingRequired(nil); len(got) != 1 {
+		t.Fatalf("no fields at all: got %v, want [applicant]", got)
+	}
+	whitespace := ExtractionSnapshot{
+		Fields:         map[string]FieldValue{"applicant": {Value: "   ", Status: "extracted"}},
+		RequiredFields: []string{"applicant"},
+	}
+	if got := whitespace.MissingRequired(nil); len(got) != 1 {
+		t.Fatalf("whitespace value counts as missing: %v", got)
+	}
+	zeroConf := ExtractionSnapshot{
+		Fields:         map[string]FieldValue{"outcome": {Value: "recognized", Confidence: 0, Status: "low_confidence"}},
+		RequiredFields: []string{"outcome"},
+	}
+	if got := zeroConf.MissingRequired(nil); len(got) != 0 {
+		t.Fatalf("present-but-unconfident value is not missing: %v", got)
+	}
+}

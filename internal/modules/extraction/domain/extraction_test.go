@@ -75,3 +75,49 @@ func TestValidators(t *testing.T) {
 		})
 	}
 }
+
+// --- TDD edge cases: hallucination guards, ties, nil handling (TC-EXT-02/03/07) ---
+
+func TestMergeChunkEdges(t *testing.T) {
+	grounded := func(v any, c float64) FieldValue {
+		return FieldValue{Value: v, Confidence: c, Status: StatusExtracted}
+	}
+	t.Run("tie keeps first max", func(t *testing.T) {
+		got := MergeChunk(
+			[]FieldValue{grounded("first", 0.8), grounded("second", 0.8)},
+			[]bool{true, true},
+		)
+		if got.Value != "first" {
+			t.Fatalf("tie must keep first, got %v", got.Value)
+		}
+	})
+	t.Run("zero confidence grounded still wins over ungrounded", func(t *testing.T) {
+		got := MergeChunk(
+			[]FieldValue{grounded("sure", 0.0), grounded("guess", 0.99)},
+			[]bool{true, false},
+		)
+		if got.Value != "sure" {
+			t.Fatalf("grounded 0.0 must beat ungrounded 0.99, got %v", got.Value)
+		}
+	})
+	t.Run("nil value grounded counts as missing", func(t *testing.T) {
+		// TC-EXT-02: a field the model returns as null must surface missing,
+		// never an invented value.
+		got := MergeChunk(
+			[]FieldValue{{Value: nil, Confidence: 0.9, Status: StatusExtracted}},
+			[]bool{true},
+		)
+		if got.Value != nil {
+			t.Fatalf("null value must stay null, got %v", got.Value)
+		}
+		if got.Status == StatusExtracted && got.Value == nil {
+			t.Fatalf("null extracted value must not claim extracted status: %+v", got)
+		}
+	})
+	t.Run("mismatched lengths fall back safely", func(t *testing.T) {
+		got := MergeChunk([]FieldValue{grounded("a", 0.5)}, nil)
+		if got.Value != "a" {
+			t.Fatalf("length mismatch must fall back, got %+v", got)
+		}
+	})
+}

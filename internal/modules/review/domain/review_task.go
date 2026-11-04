@@ -165,13 +165,25 @@ func (e *ExtractionSnapshot) MissingRequired(missingOK []string) []string {
 	var out []string
 	for _, req := range e.RequiredFields {
 		fv, ok := e.Fields[req]
-		if !ok || fv.Status == "missing" || fv.Value == nil || fv.Value == "" {
+		if !ok || fv.Status == "missing" || isEmptyValue(fv.Value) {
 			if !allowed[req] {
 				out = append(out, req)
 			}
 		}
 	}
 	return out
+}
+
+// isEmptyValue treats nil, "" and whitespace-only strings as missing
+// (TC-REV-05: a spaces-only correction must not satisfy a required field).
+func isEmptyValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	if s, ok := v.(string); ok {
+		return strings.TrimSpace(s) == ""
+	}
+	return false
 }
 
 // ValidateFieldValue is the minimal per-value check for manual corrections.

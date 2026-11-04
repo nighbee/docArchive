@@ -39,3 +39,39 @@ func TestNewBatch(t *testing.T) {
 		})
 	}
 }
+
+func TestBatchCloseEdges(t *testing.T) {
+	b, err := NewBatch("Архив", GroupOneFileOneDoc, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.CanAcceptUploads() {
+		t.Fatal("open batch must accept uploads")
+	}
+	if err := b.Close(); err != nil {
+		t.Fatalf("close open batch: %v", err)
+	}
+	if b.CanAcceptUploads() {
+		t.Fatal("closed batch must reject uploads")
+	}
+	if err := b.Close(); err == nil {
+		t.Fatal("double close must fail")
+	}
+	closed := &Batch{Status: BatchCompleted}
+	if err := closed.Close(); err == nil {
+		t.Fatal("close on completed must fail")
+	}
+}
+
+func TestBatchNameBoundariesTDD(t *testing.T) {
+	// Exactly 200 runes (multi-byte) passes; 201 fails.
+	ok, err := NewBatch(strings.Repeat("я", 200), "", nil, nil, nil)
+	if err != nil || ok.Name != strings.Repeat("я", 200) {
+		t.Fatalf("200-rune name must pass: %v", err)
+	}
+	// Leading/trailing whitespace is trimmed, not rejected.
+	ws, err := NewBatch("  Архив  ", "", nil, nil, nil)
+	if err != nil || ws.Name != "Архив" {
+		t.Fatalf("whitespace must trim: %+v %v", ws, err)
+	}
+}

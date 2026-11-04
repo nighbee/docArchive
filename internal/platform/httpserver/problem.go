@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -37,8 +38,15 @@ func errorHandler(log interface{ Error(string, ...any) }) fiber.ErrorHandler {
 		}
 		p.Type = "about:blank#" + p.Code
 		p.RequestID = requestID(c)
+		// Marshal first: c.JSON would reset Content-Type to application/json,
+		// breaking the RFC 9457 contract (TC-SEC-01).
+		body, merr := json.Marshal(p)
+		if merr != nil {
+			body = []byte(`{"status":500,"code":"internal_error","title":"Internal Server Error"}`)
+			p.Status = 500
+		}
 		c.Set(fiber.HeaderContentType, "application/problem+json")
-		return c.Status(p.Status).JSON(p)
+		return c.Status(p.Status).Send(body)
 	}
 }
 

@@ -213,11 +213,14 @@ const (
 	ScopeAll   SearchScope = "all"
 )
 
-// IsPhrase reports whether the raw query is a quoted phrase ("...").
-// Phrased queries use phraseto_tsquery; everything else uses plainto_tsquery.
+// IsPhrase reports whether the raw query is a quoted phrase ("...") with a
+// non-empty body. Phrased queries use phraseto_tsquery; everything else uses
+// plainto_tsquery. Empty quotes are not a phrase (phraseto_tsquery('') is
+// degenerate); the service-level min-length guard rejects them regardless.
 func IsPhrase(q string) bool {
 	t := strings.TrimSpace(q)
-	return len(t) >= 2 && strings.HasPrefix(t, `"`) && strings.HasSuffix(t, `"`)
+	return len(t) >= 2 && strings.HasPrefix(t, `"`) && strings.HasSuffix(t, `"`) &&
+		strings.TrimSpace(t[1:len(t)-1]) != ""
 }
 
 // PhraseBody strips the surrounding quotes of a phrase query.

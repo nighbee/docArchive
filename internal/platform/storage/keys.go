@@ -58,15 +58,17 @@ func SanitizeFilename(name string) string {
 		n = "file"
 	}
 	if len(n) > 255 {
-		n = truncateUTF8(n, 255)
-		// Preserve extension when truncating.
-		if i := strings.LastIndex(n, "."); i > 200 {
-			ext := n[i:]
-			base := truncateUTF8(name[:len(name)-len(ext)], 255-len(ext))
-			n = base + ext
-			if len(n) > 255 {
-				n = truncateUTF8(n, 255)
-			}
+		// Preserve the extension: split it off BEFORE truncating so long
+		// multibyte basenames (TC-EDGE-08) keep ".pdf" instead of losing it
+		// past the byte cut.
+		ext := ""
+		if i := strings.LastIndex(n, "."); i > 0 && len(n)-i <= 16 {
+			ext = n[i:]
+			n = n[:i]
+		}
+		n = truncateUTF8(n, 255-len(ext)) + ext
+		if len(n) > 255 {
+			n = truncateUTF8(n, 255)
 		}
 	}
 	return n
