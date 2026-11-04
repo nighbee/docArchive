@@ -46,6 +46,11 @@ const etagStore = new Map<string, string>();
 export function getEtag(url: string): string | undefined {
   return etagStore.get(url);
 }
+/** ETag for a resource whose stored key ends with `suffix` (keys include the API base path). */
+export function findEtag(suffix: string): string | undefined {
+  for (const [k, v] of etagStore) if (k === suffix || k.endsWith(suffix)) return v;
+  return undefined;
+}
 export function setEtag(url: string, etag: string | null) {
   if (!etag) return;
   etagStore.set(url, etag);

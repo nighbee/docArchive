@@ -203,11 +203,7 @@ describe('review work screen', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(`/review/${IDS.task}`);
   });
 
-  // BUG: WorkScreen.save() calls api.patch without an If-Match header even though the extraction
-  // ETag was fetched. The spec (docs/DocArchive_AI_full_spec.md) requires If-Match on PATCH and
-  // the server answers 428 without it, so optimistic locking never applies to saves.
-  // Re-enable once save passes the ETag (e.g. via patchWithEtag).
-  it.skip('BUG: save sends If-Match with the ETag of the extraction it edits', async () => {
+  it('save sends If-Match with the ETag of the extraction it edits', async () => {
     const user = userEvent.setup();
     const tracker = trackRequests();
     renderWork();

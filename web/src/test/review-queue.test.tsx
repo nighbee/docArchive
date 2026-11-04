@@ -96,11 +96,7 @@ describe('review queue', () => {
     await waitFor(() => expect(tracker.calls('POST', `/review-tasks/${ROWS[0]!.id}/claim`)).toHaveLength(1));
   });
 
-  // BUG: queueClaimNext() claims items[0] of the raw API response, but the table renders the
-  // list sorted by ascending confidence. The operator clicks "Claim next" expecting the top row
-  // (lowest confidence, 'aaaaaaaa') and a different task (highest confidence) gets claimed.
-  // Claim next should use the same ordering the table shows.
-  it.skip('BUG: Claim next claims the top row shown in the (confidence-sorted) table', async () => {
+  it('Claim next claims the top row shown in the (confidence-sorted) table', async () => {
     const user = userEvent.setup();
     // API order is high -> low confidence; the table shows low -> high.
     server.use(http.get(`${API}/review-tasks`, () => HttpResponse.json({ items: [ROWS[0], ROWS[1]], next_cursor: null })));

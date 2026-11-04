@@ -19,7 +19,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
     error instanceof ApiError ? error.requestId : (error as { requestId?: string })?.requestId;
   const message =
     error instanceof ApiError
-      ? `${t(`errors.${error.code}`, error.detail ?? error.message)}`
+      ? `${t(`errors.${error.code}`, { defaultValue: t(`errors.${error.code.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())}`, error.detail ?? error.message) })}`
       : t('errors.requestFailed');
   return (
     <div className="banner banner-danger" role="alert">

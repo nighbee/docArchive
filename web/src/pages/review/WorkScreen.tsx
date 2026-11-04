@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from '../../api/client';
+import { api, ApiError, findEtag } from '../../api/client';
 import { ConfidenceBadge, FieldStatusChip } from '../../components/ui/chips';
 import { ErrorState, ConfirmDialog } from '../../components/ui/states';
 import { useToasts } from '../../components/ui/Toasts';
@@ -148,7 +148,8 @@ export default function WorkScreen() {
     try {
       const fields: Record<string, { value: unknown }> = {};
       for (const [k, v] of Object.entries(edits)) fields[k] = { value: v };
-      const updated = await api.patch<Extraction>(`/extractions/${extraction.id}/fields`, { fields, comment: comment || null });
+      const ifMatch = findEtag(`/documents/${task?.document_id}/extraction`);
+      const updated = await api.patch<Extraction>(`/extractions/${extraction.id}/fields`, { fields, comment: comment || null }, ifMatch ? { ifMatch } : undefined);
       qc.setQueryData(['extraction', extraction.id], updated);
       toasts.push(t('work.save'), 'success');
     } catch (e) {

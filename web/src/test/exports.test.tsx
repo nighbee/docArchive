@@ -76,10 +76,7 @@ describe('exports page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Неизвестная ошибка');
   });
 
-  // BUG: ErrorState looks up t(`errors.${code}`) with the backend's snake_case code, but
-  // ru/kz common.json key the message as "rateLimited", so a 429 shows the raw code
-  // "rate_limited" instead of the translated "Слишком много запросов" text.
-  it.skip('BUG: a 429 rate_limited error shows the translated message', async () => {
+  it('a 429 rate_limited error shows the translated message', async () => {
     server.use(http.get(`${API}/exports`, () => problem(429, 'rate_limited')));
     renderExports();
     expect(await screen.findByRole('alert')).toHaveTextContent('Слишком много запросов');

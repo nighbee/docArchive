@@ -49,7 +49,7 @@ export default function ReviewQueue() {
   });
 
   async function claimNext() {
-    const first = q.data?.items[0];
+    const first = [...(q.data?.items ?? [])].sort((a, b) => a.overall_confidence - b.overall_confidence)[0];
     if (first) claim.mutate(first.id);
   }
 
