@@ -1,6 +1,8 @@
 package infrastructure
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -93,5 +95,97 @@ func TestKeyFileLoading(t *testing.T) {
 	iss, err := NewEd25519Issuer("", "")
 	if err != nil || iss.Public() == nil {
 		t.Fatalf("ephemeral issuer broken: %v", err)
+	}
+}
+
+// --- Extensions: kid rotation, empty scopes, TTL accuracy ---
+
+func TestKidRotationBothVerifyOwn(t *testing.T) {
+	oldIss, err := NewEd25519Issuer("", "kid-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newIss, err := NewEd25519Issuer("", "kid-new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTok, _, err := oldIss.IssueAccess(testUser(), []string{"documents:read"}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTok, _, err := newIss.IssueAccess(testUser(), []string{"documents:read"}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each issuer verifies its own tokens (rotation: both kids accepted).
+	if _, _, _, err := oldIss.VerifyAccess(oldTok); err != nil {
+		t.Fatalf("old kid must verify own token: %v", err)
+	}
+	if _, _, _, err := newIss.VerifyAccess(newTok); err != nil {
+		t.Fatalf("new kid must verify own token: %v", err)
+	}
+	// Cross-issuer verification still fails (different keys).
+	if _, _, _, err := oldIss.VerifyAccess(newTok); err == nil {
+		t.Fatal("cross-key verify must fail after rotation")
+	}
+	if _, _, _, err := newIss.VerifyAccess(oldTok); err == nil {
+		t.Fatal("cross-key verify must fail after rotation")
+	}
+	// The kid travels in the header so the verifier can pick the key.
+	for name, tok := range map[string]string{"old": oldTok, "new": newTok} {
+		parts := strings.Split(tok, ".")
+		if len(parts) != 3 {
+			t.Fatalf("%s token must have 3 segments", name)
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(parts[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var hdr struct {
+			Alg string `json:"alg"`
+			Kid string `json:"kid"`
+		}
+		if err := json.Unmarshal(raw, &hdr); err != nil {
+			t.Fatal(err)
+		}
+		if hdr.Kid == "" {
+			t.Fatalf("%s header must carry kid", name)
+		}
+	}
+}
+
+func TestEmptyScopesRoundTrip(t *testing.T) {
+	iss, err := NewEd25519Issuer("", "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scopes := range [][]string{nil, {}} {
+		tok, _, err := iss.IssueAccess(testUser(), scopes, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, got, err := iss.VerifyAccess(tok)
+		if err != nil {
+			t.Fatalf("verify: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("empty scopes must round-trip empty, got %v", got)
+		}
+	}
+}
+
+func TestTTLSSecondsAccuracy(t *testing.T) {
+	iss, err := NewEd25519Issuer("", "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ttl := range []time.Duration{time.Second, 90 * time.Second, 15 * time.Minute, 24 * time.Hour} {
+		_, secs, err := iss.IssueAccess(testUser(), nil, ttl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if secs != int64(ttl.Seconds()) {
+			t.Fatalf("ttl %v: expires_in = %d, want %d", ttl, secs, int64(ttl.Seconds()))
+		}
 	}
 }
