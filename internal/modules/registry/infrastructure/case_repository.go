@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -132,14 +133,16 @@ func (r *CaseRepository) List(ctx context.Context, f application.CaseFilter) ([]
 	var out []domain.Case
 	for rows.Next() {
 		var c domain.Case
+		var caseNumber sql.NullString
 		var applicantRaw, counterpartyRaw []byte
 		var contractNo, contractSubject, circumstance, outcome, decisionBasis *string
 		var contractDate, filedAt *time.Time
-		if err := rows.Scan(&c.ID, &c.CaseNumber, &applicantRaw, &counterpartyRaw,
+		if err := rows.Scan(&c.ID, &caseNumber, &applicantRaw, &counterpartyRaw,
 			&contractNo, &contractDate, &contractSubject, &circumstance,
 			&outcome, &decisionBasis, &filedAt, &c.UpdatedAt); err != nil {
 			return nil, "", err
 		}
+		c.CaseNumber = caseNumber.String
 		c.Applicant = decodeOrg(applicantRaw)
 		c.Counterparty = decodeOrg(counterpartyRaw)
 		if contractNo != nil {
@@ -182,6 +185,7 @@ func (r *CaseRepository) List(ctx context.Context, f application.CaseFilter) ([]
 // "extracted" with a nil source.
 func (r *CaseRepository) Get(ctx context.Context, id uuid.UUID) (*domain.Case, error) {
 	var c domain.Case
+	var caseNumber sql.NullString
 	var applicantRaw, counterpartyRaw []byte
 	var contractNo, contractSubject, circumstance, outcome *string
 	var contractDate, filedAt *time.Time
@@ -189,7 +193,7 @@ func (r *CaseRepository) Get(ctx context.Context, id uuid.UUID) (*domain.Case, e
 		SELECT id, case_number, applicant, counterparty, contract_no, contract_date,
 			contract_subject, circumstance, outcome, filed_at, updated_at
 		FROM cases WHERE id = $1`, id).Scan(
-		&c.ID, &c.CaseNumber, &applicantRaw, &counterpartyRaw, &contractNo,
+		&c.ID, &caseNumber, &applicantRaw, &counterpartyRaw, &contractNo,
 		&contractDate, &contractSubject, &circumstance, &outcome, &filedAt, &c.UpdatedAt)
 	if err != nil {
 		if isNoRows(err) {
@@ -197,6 +201,7 @@ func (r *CaseRepository) Get(ctx context.Context, id uuid.UUID) (*domain.Case, e
 		}
 		return nil, err
 	}
+	c.CaseNumber = caseNumber.String
 	c.Applicant = decodeOrg(applicantRaw)
 	c.Counterparty = decodeOrg(counterpartyRaw)
 	if contractNo != nil {
@@ -270,14 +275,22 @@ func (r *CaseRepository) linkedDocuments(ctx context.Context, caseID uuid.UUID) 
 		SELECT id, batch_id, case_id, filename, doc_type, status, page_count, created_at
 		FROM documents WHERE case_id = $1 ORDER BY created_at DESC LIMIT 100`, caseID)
 	if err != nil {
-		return nil
+		return []domain.CaseDocument{}
 	}
 	defer rows.Close()
-	var out []domain.CaseDocument
+	out := []domain.CaseDocument{}
 	for rows.Next() {
 		var d domain.CaseDocument
-		if err := rows.Scan(&d.ID, &d.BatchID, &d.CaseID, &d.Title, &d.DocType, &d.Status, &d.PageCount, &d.CreatedAt); err != nil {
+		var pageCount *int
+		var docType *string
+		if err := rows.Scan(&d.ID, &d.BatchID, &d.CaseID, &d.Title, &docType, &d.Status, &pageCount, &d.CreatedAt); err != nil {
 			continue
+		}
+		if pageCount != nil {
+			d.PageCount = *pageCount
+		}
+		if docType != nil {
+			d.DocType = *docType
 		}
 		out = append(out, d)
 	}

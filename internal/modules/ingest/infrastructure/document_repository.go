@@ -38,10 +38,10 @@ func (r *DocumentRepository) Create(ctx context.Context, q postgres.Querier, d *
 	return q.QueryRow(ctx, `
 		INSERT INTO documents (id, batch_id, case_id, doc_type, status, sha256, filename, content_type, size_bytes, object_key, page_count, version)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,1)
-		RETURNING created_at, updated_at`,
+		RETURNING version, created_at, updated_at`,
 		d.ID, d.BatchID, d.CaseID, docTypeVal(d.DocType), string(d.Status), raw,
 		d.Filename, d.ContentType, d.SizeBytes, d.ObjectKey, d.PageCount,
-	).Scan(&d.CreatedAt, &d.UpdatedAt)
+	).Scan(&d.Version, &d.CreatedAt, &d.UpdatedAt)
 }
 
 // Get returns one document.

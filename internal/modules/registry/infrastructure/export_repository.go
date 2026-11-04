@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 
@@ -62,16 +63,18 @@ func (r *ExportRepository) Create(ctx context.Context, tx application.DB, e *app
 func (r *ExportRepository) Get(ctx context.Context, id uuid.UUID) (*application.Export, error) {
 	var e application.Export
 	var filtersRaw []byte
+	var objectKey sql.NullString
 	err := r.db.QueryRow(ctx, `
 		SELECT id, format, filters, status, object_key, rows, created_by, created_at
 		FROM exports WHERE id = $1`, id).Scan(
-		&e.ID, &e.Format, &filtersRaw, &e.Status, &e.ObjectKey, &e.Rows, &e.CreatedBy, &e.CreatedAt)
+		&e.ID, &e.Format, &filtersRaw, &e.Status, &objectKey, &e.Rows, &e.CreatedBy, &e.CreatedAt)
 	if isNoRows(err) {
 		return nil, kernel.NotFound("export not found")
 	}
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	e.ObjectKey = objectKey.String
 	if len(filtersRaw) > 0 {
 		var f struct {
 			Filters map[string]any `json:"filters"`

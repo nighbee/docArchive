@@ -6,6 +6,7 @@
 --    docarchive_app (DML, no DDL, no audit UPDATE/DELETE), and
 --    docarchive_ro (SELECT-only BI reader, future use).
 -- Roles are created only when absent so existing installs keep working.
+-- +goose StatementBegin
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'audit_log') THEN
@@ -13,7 +14,9 @@ BEGIN
     REVOKE TRUNCATE ON audit_log FROM PUBLIC;
   END IF;
 END $$;
+-- +goose StatementEnd
 
+-- +goose StatementBegin
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'docarchive_migrate') THEN
@@ -26,15 +29,18 @@ BEGIN
     CREATE ROLE docarchive_ro WITH LOGIN;
   END IF;
 END $$;
+-- +goose StatementEnd
 
 -- Ownership stays with the migration executor (table owner); app role gets
 -- DML on business tables, SELECT on schemas for reads, and sequence usage.
 -- Wrapped in a second DO block so a missing table (partial 00001 apply)
 -- fails loudly instead of silently skipping grants.
+-- +goose StatementBegin
 DO $$
 BEGIN
   GRANT CONNECT ON DATABASE docarchive TO docarchive_app, docarchive_ro;
 END $$;
+-- +goose StatementEnd
 GRANT USAGE ON SCHEMA public TO docarchive_app, docarchive_ro;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO docarchive_migrate;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
