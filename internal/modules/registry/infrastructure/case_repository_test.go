@@ -65,7 +65,7 @@ func TestCaseRepository_GetNullCaseNumber(t *testing.T) {
 				}}
 			default:
 				// provenance + linkedDocuments sub-queries: empty sets.
-				return fakeRow{scan: func(dest ...any) error { return pgx.ErrNoRows }}
+				return fakeRow{scan: func(_ ...any) error { return pgx.ErrNoRows }}
 			}
 		},
 		query: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {

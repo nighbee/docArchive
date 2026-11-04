@@ -196,8 +196,6 @@ func okTag(n int64) pgconn.CommandTag {
 	return pgconn.NewCommandTag("UPDATE 1")
 }
 
-var errFakeDB = &scanError{"fake db error"}
-
 func TestFakeAssignNullSemantics(t *testing.T) {
 	var p *string
 	if err := assign(&p, nil); err != nil {

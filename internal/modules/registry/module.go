@@ -14,6 +14,7 @@ import (
 	"docarchive/internal/modules/registry/infrastructure"
 	registryhttp "docarchive/internal/modules/registry/transport/http"
 	"docarchive/internal/modules/registry/transport/jobs"
+	"docarchive/internal/platform/postgres"
 )
 
 // Module is the wired registry.
@@ -43,10 +44,10 @@ func New(d Deps) *Module {
 	stats := infrastructure.NewStatsRepository(d.Pool)
 	exports := infrastructure.NewExportRepository(d.Pool)
 
-	caseSvc := application.NewCaseService(cases, d.Pool, d.Audit)
+	caseSvc := application.NewCaseService(cases, postgres.BeginPool(d.Pool), d.Audit)
 	searchSvc := application.NewSearchService(search)
 	statsSvc := application.NewStatsService(stats)
-	exportSvc := application.NewExportService(exports, cases, d.Pool, d.Queue, d.Store)
+	exportSvc := application.NewExportService(exports, cases, postgres.BeginPool(d.Pool), d.Queue, d.Store).WithAudit(d.Audit)
 	return &Module{
 		Cases: caseSvc, Search: searchSvc, Stats: statsSvc, Exports: exportSvc,
 		handler: registryhttp.NewHandler(caseSvc, searchSvc, statsSvc, exportSvc),
@@ -60,8 +61,15 @@ func (m *Module) RegisterProtected(r fiber.Router) { m.handler.Register(r) }
 // ExportJobHandler serves queue.KindExport in the LLM worker.
 func (m *Module) ExportJobHandler() *jobs.Handler { return m.jobs }
 
+// CaseRefresher is the review-facing port: refresh denormalized case columns
+// after approve. Exported so Module.CaseRefresher can return it without
+// leaking the unexported adapter (revive unexported-return).
+type CaseRefresher interface {
+	RefreshAfterExtraction(ctx context.Context, tx application.DB, extractionID uuid.UUID) (*uuid.UUID, error)
+}
+
 // CaseRefresher adapts the registry repository to the review port.
-func (m *Module) CaseRefresher() *caseRefresher {
+func (m *Module) CaseRefresher() CaseRefresher {
 	return &caseRefresher{repo: m.casesRepo}
 }
 
@@ -74,8 +82,14 @@ func (c *caseRefresher) RefreshAfterExtraction(ctx context.Context, tx applicati
 	return c.repo.RefreshAfterExtraction(ctx, tx, extractionID)
 }
 
+// StatsInvalidator is the review-facing cache-reset port, exported so
+// Module.StatsInvalidator does not leak the unexported adapter.
+type StatsInvalidator interface {
+	Invalidate()
+}
+
 // StatsInvalidator exposes the stats cache reset for review approval.
-func (m *Module) StatsInvalidator() *statsInvalidator {
+func (m *Module) StatsInvalidator() StatsInvalidator {
 	return &statsInvalidator{svc: m.Stats}
 }
 

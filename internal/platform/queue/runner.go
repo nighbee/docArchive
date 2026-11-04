@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"docarchive/internal/platform/postgres"
@@ -16,7 +15,8 @@ import (
 
 // Commit persists a step's results. It runs in the same transaction that marks
 // the job done, and is where the handler enqueues the next pipeline step.
-type Commit func(ctx context.Context, tx pgx.Tx) error
+// The tx is the postgres.Tx port so handlers never import the driver.
+type Commit func(ctx context.Context, tx postgres.Tx) error
 
 // Handler does the slow work (OCR, LLM call) outside any transaction and
 // returns a Commit for the fast, transactional part. A nil Commit is allowed.
@@ -93,7 +93,7 @@ func (r *Runner) process(ctx context.Context, h Handler, job *Job) {
 		if err != nil {
 			return err
 		}
-		return postgres.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		return postgres.WithTx(ctx, postgres.BeginPool(r.pool), func(tx postgres.Tx) error {
 			if commit != nil {
 				if err := commit(ctx, tx); err != nil {
 					return err

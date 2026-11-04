@@ -21,7 +21,6 @@ import (
 // deliveryRepo serves one matching webhook.
 type deliveryRepo struct {
 	target  WebhookTarget
-	secret  string
 	matched int
 	stati   []*int
 }

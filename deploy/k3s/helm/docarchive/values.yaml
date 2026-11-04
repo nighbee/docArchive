@@ -20,6 +20,10 @@ api:
     limits: { cpu: "2", memory: 2Gi }
   pdb: { minAvailable: 1 }
   autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 4, targetCPUUtilizationPercentage: 70 }
+  # Rate-limiting is in-memory per replica (600/min per user, 20/min per IP on
+  # /auth/login). Effective global budget ≈ per-replica limit × running
+  # replicas. redis.enabled (ниже) обязателен при replicas > 1 для SSE fan-out;
+  # распределённый rate-limit на Redis — I3 (см. docs/plans/2026-11-04_plan.md §2.8).
 
 workerOcr:
   replicas: 0

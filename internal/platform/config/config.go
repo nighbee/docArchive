@@ -56,6 +56,10 @@ type S3 struct {
 type OCR struct {
 	BaseURL string
 	Timeout time.Duration
+	// Backend selects the primary recognizer: "paddle" (default, real
+	// service) or "devmock" (CI/dev fixture). The tesseract fallback is
+	// always wired on the same baseURL's /predict-tesseract route.
+	Backend string
 }
 
 type LLM struct {
@@ -163,6 +167,7 @@ func Load() (Config, error) {
 		OCR: OCR{
 			BaseURL: str("OCR_BASE_URL", "http://localhost:8090"),
 			Timeout: duration("OCR_TIMEOUT", 5*time.Minute),
+			Backend: str("OCR_BACKEND", "paddle"),
 		},
 		LLM: LLM{
 			BaseURL: str("LLM_BASE_URL", "http://localhost:8090/v1"),

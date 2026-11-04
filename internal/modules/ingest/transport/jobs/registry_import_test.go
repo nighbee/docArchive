@@ -37,7 +37,6 @@ func errNotFound(key string) error { return &notFoundError{key: key} }
 
 type memUpserter struct {
 	rows []RegistryRow
-	fail map[string]bool
 }
 
 func (m *memUpserter) UpsertRegistryRow(_ context.Context, _ postgres.Querier, row RegistryRow) error {
@@ -89,7 +88,7 @@ func buildXLSX(t *testing.T, headers []string, data [][]string) []byte {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for name, body := range map[string][]byte{
-		"xl/sharedStrings.xml":    sst.Bytes(),
+		"xl/sharedStrings.xml":     sst.Bytes(),
 		"xl/worksheets/sheet1.xml": sheet.Bytes(),
 	} {
 		w, _ := zw.Create(name)
@@ -97,17 +96,6 @@ func buildXLSX(t *testing.T, headers []string, data [][]string) []byte {
 	}
 	_ = zw.Close()
 	return buf.Bytes()
-}
-
-func validMapping() string {
-	m, _ := json.Marshal(map[string]any{
-		"sheet":      "Reestr",
-		"header_row": 1,
-		"columns": map[string]string{
-			"case_number": "A", "applicant": "B", "filed_at": "C",
-		},
-	})
-	return string(m)
 }
 
 func TestHandle_InvalidPayload(t *testing.T) {

@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/extraction/domain"
+	"docarchive/internal/platform/postgres"
 	"docarchive/internal/platform/queue"
 )
 
@@ -73,7 +73,7 @@ func (s *ClassifyService) Handle(ctx context.Context, job queue.Job) (queue.Comm
 	}
 	out.Confidence = clamp01(out.Confidence)
 
-	return func(ctx context.Context, tx pgx.Tx) error {
+	return func(ctx context.Context, tx postgres.Tx) error {
 		if err := s.store.SetDocType(ctx, tx, docID, out.DocType, out.Confidence); err != nil {
 			return err
 		}

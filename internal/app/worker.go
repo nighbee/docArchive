@@ -12,6 +12,7 @@ import (
 	ocrinfra "docarchive/internal/modules/ocr/infrastructure"
 	"docarchive/internal/modules/registry"
 	registryinfra "docarchive/internal/modules/registry/infrastructure"
+	auditmod "docarchive/internal/modules/audit"
 	"docarchive/internal/platform/queue"
 )
 
@@ -27,8 +28,11 @@ func runWorker(ctx context.Context, d Deps, mode Mode) error {
 
 	// B4: export jobs run on the LLM worker (shared pool until B3 lands its
 	// own classify/extract/link handlers).
+	// The worker mounts the audit module too: export.request/complete rows
+	// are written in the same transactions as the API path (plan 2.10).
+	auditSvc := auditmod.New(d.Pool).Service
 	reg := registry.New(registry.Deps{
-		Pool: d.Pool, Audit: nil,
+		Pool: d.Pool, Audit: registryAudit{write: auditSvc.Write},
 		Queue: exportEnqueuer{pool: d.Pool, queue: d.Queue},
 		Store: objectStore{client: d.Storage},
 	})
@@ -44,7 +48,7 @@ func runWorker(ctx context.Context, d Deps, mode Mode) error {
 	case ModeWorkerOCR:
 		pre := ocrapp.NewPreprocessService(ocrDocs, ocrPages, ocrObjs)
 		r.Handle(queue.KindPreprocess, pre.Handle)
-		primary := selectOCRPrimary(d.Cfg.OCR.BaseURL, d.Cfg.OCR.Timeout)
+		primary := selectOCRPrimary(d.Cfg.OCR.Backend, d.Cfg.OCR.BaseURL, d.Cfg.OCR.Timeout)
 		fallback := ocrinfra.NewTesseract(d.Cfg.OCR.BaseURL, d.Cfg.OCR.Timeout)
 		ocrSvc := ocrapp.NewOCRService(ocrDocs, ocrPages, ocrObjs, primary, fallback, d.Cfg.Worker.Concurrency)
 		r.Handle(queue.KindOCR, ocrSvc.Handle)
@@ -61,11 +65,13 @@ func runWorker(ctx context.Context, d Deps, mode Mode) error {
 	return r.Run(ctx)
 }
 
-// selectOCRPrimary picks the OCR primary backend. Dev/test environments
-// point OCR_BASE_URL at devmock (port 8090); anything else gets the Paddle
-// primary. The fallback is always Tesseract (wired by the caller).
-func selectOCRPrimary(baseURL string, timeout time.Duration) ocrapp.Recognizer {
-	if strings.Contains(baseURL, "8090") || strings.Contains(baseURL, "devmock") {
+// selectOCRPrimary picks the OCR primary backend from the explicit
+// OCR_BACKEND setting ("paddle" default, "devmock" for CI/dev). The old
+// URL-sniffing heuristic (8090/devmock in OCR_BASE_URL) is gone: the URL
+// and the backend are independent choices. The fallback is always
+// Tesseract (wired by the caller).
+func selectOCRPrimary(backend, baseURL string, timeout time.Duration) ocrapp.Recognizer {
+	if strings.EqualFold(strings.TrimSpace(backend), "devmock") {
 		return ocrinfra.NewDevMock(baseURL, timeout)
 	}
 	return ocrinfra.NewPaddle(baseURL, timeout)

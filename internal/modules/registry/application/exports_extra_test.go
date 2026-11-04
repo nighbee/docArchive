@@ -6,12 +6,14 @@ package application
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"docarchive/internal/kernel"
+	"docarchive/internal/modules/registry/domain"
 )
 
 func TestIdemKeyUUIDEdges(t *testing.T) {
@@ -178,4 +180,50 @@ func TestExportColumnHelpers(t *testing.T) {
 	if got := colName(26); got != "AA" {
 		t.Fatalf("colName(26) = %q want AA", got)
 	}
+}
+
+func TestProvenanceExportColumns(t *testing.T) {
+	// source_document_id / field_status must be requestable and filled from
+	// the full case Get; old exports without them keep byte-identical rows.
+	for _, col := range []string{"source_document_id", "field_status"} {
+		_, _, err := normalizeCreateInput(CreateExportInput{Format: "csv", Columns: []string{"case_number", col}})
+		if err != nil {
+			t.Fatalf("provenance column %q must be allowed: %v", col, err)
+		}
+	}
+	docID := uuid.New()
+	listed := &domain.Case{ID: uuid.New(), CaseNumber: "A-1"}
+	getter := &provCaseGetter{c: &domain.Case{
+		ID: listed.ID, CaseNumber: "A-1",
+		Fields: map[string]domain.FieldProvenance{
+			"outcome": {Value: "recognized", Status: "extracted", SourceDocumentID: &docID},
+		},
+	}}
+	row := map[string]string{}
+	enrichProvenance(context.Background(), getter, listed,
+		[]string{"case_number", "source_document_id", "field_status"}, row)
+	if row["source_document_id"] != docID.String() {
+		t.Fatalf("source_document_id = %q, want %s", row["source_document_id"], docID)
+	}
+	if row["field_status"] != "extracted" {
+		t.Fatalf("field_status = %q, want extracted", row["field_status"])
+	}
+}
+
+// provCaseGetter is the minimal CaseRepository for the provenance test:
+// List is unused here, Get returns the canned full case.
+type provCaseGetter struct{ c *domain.Case }
+
+func (f *provCaseGetter) List(_ context.Context, _ CaseFilter) ([]domain.Case, string, error) {
+	return nil, "", nil
+}
+func (f *provCaseGetter) Get(_ context.Context, _ uuid.UUID) (*domain.Case, error) {
+	return f.c, nil
+}
+func (f *provCaseGetter) Patch(_ context.Context, _ DB, _ uuid.UUID, _ int, _ map[string]any, _ uuid.UUID) (*domain.Case, error) {
+	return nil, kernel.ErrNotFound
+}
+func (f *provCaseGetter) RequiredFields(_ context.Context) ([]string, error) { return nil, nil }
+func (f *provCaseGetter) RefreshAfterExtraction(_ context.Context, _ DB, _ uuid.UUID) (*uuid.UUID, error) {
+	return nil, nil
 }

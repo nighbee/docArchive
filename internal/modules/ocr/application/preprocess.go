@@ -6,10 +6,10 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/ocr/domain"
+	"docarchive/internal/platform/postgres"
 	"docarchive/internal/platform/queue"
 )
 
@@ -48,8 +48,8 @@ func (s *PreprocessService) Handle(ctx context.Context, job queue.Job) (queue.Co
 	}
 	pageCount, perr := domain.DetectPageCount(contentType, raw)
 	if perr != nil {
-		// Fatal: 0-page/corrupt PDF → document failed, no retry burn.
-		return func(ctx context.Context, tx pgx.Tx) error {
+		//nolint:nilerr // handled: fatal input becomes a failed-document commit, no retry burn
+		return func(ctx context.Context, tx postgres.Tx) error {
 			if ferr := s.docs.Fail(ctx, tx, docID, domain.ErrUnreadableFile.Error()); ferr != nil {
 				return ferr
 			}
@@ -78,7 +78,7 @@ func (s *PreprocessService) Handle(ctx context.Context, job queue.Job) (queue.Co
 		}
 	}
 
-	return func(ctx context.Context, tx pgx.Tx) error {
+	return func(ctx context.Context, tx postgres.Tx) error {
 		if err := s.docs.SetPages(ctx, tx, docID, pageCount); err != nil {
 			return err
 		}

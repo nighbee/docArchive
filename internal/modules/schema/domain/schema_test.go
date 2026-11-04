@@ -10,9 +10,9 @@ import (
 
 func validInput() NewSchemaInput {
 	return NewSchemaInput{
-		Name:       "force_majeure",
-		JSONSchema: json.RawMessage(`{"type":"object","properties":{"case_number":{},"applicant":{},"outcome":{}}}`),
-		DocTypes:   []string{"contract", "application"},
+		Name:           "force_majeure",
+		JSONSchema:     json.RawMessage(`{"type":"object","properties":{"case_number":{},"applicant":{},"outcome":{}}}`),
+		DocTypes:       []string{"contract", "application"},
 		RequiredFields: []string{"case_number"},
 	}
 }

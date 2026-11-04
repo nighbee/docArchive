@@ -218,10 +218,3 @@ func (d *Dispatcher) tryPost(ctx context.Context, t WebhookTarget, body []byte) 
 	}
 	return resp.StatusCode, false
 }
-
-func statusLabel(status int) string {
-	if status >= 200 && status < 300 {
-		return "delivered"
-	}
-	return "failed"
-}

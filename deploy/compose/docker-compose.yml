@@ -21,6 +21,7 @@ x-app: &app
     DATABASE_URL: postgres://docarchive:docarchive@postgres:5432/docarchive?sslmode=disable
     S3_ENDPOINT: minio:9000
     OCR_BASE_URL: http://devmock:8090
+    OCR_BACKEND: devmock
     LLM_BASE_URL: http://devmock:8090/v1
   depends_on:
     postgres: { condition: service_healthy }

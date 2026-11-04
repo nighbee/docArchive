@@ -162,11 +162,11 @@ type Hub struct {
 
 	subs map[*subscription]struct{}
 
-	ring     []Event
-	ringCap  int
-	ringTTL  time.Duration
-	ringMu   sync.Mutex
-	byID     map[string]int // event ID -> ring index (best effort)
+	ring    []Event
+	ringCap int
+	ringTTL time.Duration
+	ringMu  sync.Mutex
+	byID    map[string]int // event ID -> ring index (best effort)
 
 	batchMu   sync.Mutex
 	batchLast map[string]time.Time

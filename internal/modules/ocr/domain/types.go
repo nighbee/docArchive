@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	// Blank image-format imports register decoders with image.DecodeConfig
+	// (used by DetectPageCount); they have no other references by design.
 	_ "image/jpeg"
 	_ "image/png"
 	"strings"
@@ -201,10 +203,7 @@ func splitPDF(data []byte, pageCount int) [][]byte {
 }
 
 func splitTIFF(data []byte, pageCount int) [][]byte {
-	var marks [][]byte
-	for _, magic := range [][]byte{{'I', 'I', 42, 0}, {'M', 'M', 0, 42}} {
-		marks = append(marks, magic)
-	}
+	marks := [][]byte{{'I', 'I', 42, 0}, {'M', 'M', 0, 42}}
 	var cuts []int
 	for _, m := range marks {
 		for _, at := range findAll(data, m) {

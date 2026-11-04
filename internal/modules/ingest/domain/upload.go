@@ -64,6 +64,87 @@ func ValidateUploadFile(f UploadFile) error {
 	return nil
 }
 
+// ZipMember is one validated scan file extracted from an uploaded ZIP archive.
+type ZipMember struct {
+	// Path is the archive-internal path with the folder prefix NOT yet
+	// stripped ("1245-21/договор.pdf"); the service maps it to a clientRef
+	// so by_folder grouping applies unchanged.
+	Path string
+	// Body is the raw file bytes (type-sniffed, not trusting the extension).
+	Body []byte
+	// ContentType is sniffed from the magic bytes (PDF/JPEG/PNG/TIFF only).
+	ContentType string
+	// SHA256 is the hex digest of Body (drives dedup + completion).
+	SHA256 string
+}
+
+// Zip intake limits (PRD FR-1, plan 2.1): one archive may carry at most
+// 500 files (mirrors MaxFilesPerReq) and 2 GiB total; members above
+// 200 MiB are skipped individually (same rule as single uploads).
+const (
+	MaxZipMembers     = 500
+	MaxZipTotalBytes  = 2 << 30
+	MaxZipMemberBytes = MaxFileBytes
+)
+
+// sniffZipContentType maps magic bytes to the ingestion allowlist.
+// Extension is ignored (never trust the client); unknown -> "" (reject).
+// Exported for the application-layer zip intake (same package family rule:
+// application uses domain helpers, never inlines magic tables).
+func SniffZipContentType(body []byte) string {
+	if len(body) >= 5 && string(body[:5]) == "%PDF-" {
+		return "application/pdf"
+	}
+	if len(body) >= 3 && body[0] == 0xFF && body[1] == 0xD8 && body[2] == 0xFF {
+		return "image/jpeg"
+	}
+	if len(body) >= 8 && string(body[:8]) == "\x89PNG\r\n\x1a\n" {
+		return "image/png"
+	}
+	if len(body) >= 4 && ((body[0] == 'I' && body[1] == 'I' && body[2] == 42 && body[3] == 0) ||
+		(body[0] == 'M' && body[1] == 'M' && body[2] == 0 && body[3] == 42)) {
+		return "image/tiff"
+	}
+	return ""
+}
+
+// sanitizeZipPath validates one archive-internal path: rejects absolute
+// paths, drive letters, ".." escapes and directory entries; returns the
+// cleaned forward-slash path. Cleaning follows SanitizeFilename rules per
+// segment (separators inside the archive are structural, not stripped).
+// Exported for the application-layer zip intake.
+func SanitizeZipPath(name string) (string, bool) {
+	if name == "" {
+		return "", false
+	}
+	// Zip-Slip guard: absolute paths, drive letters, ".." anywhere.
+	if strings.HasPrefix(name, "/") || strings.HasPrefix(name, "\\") {
+		return "", false
+	}
+	if len(name) >= 2 && name[1] == ':' {
+		return "", false
+	}
+	parts := strings.Split(strings.ReplaceAll(name, "\\", "/"), "/")
+	clean := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p == "" || p == "." {
+			continue
+		}
+		if p == ".." {
+			return "", false
+		}
+		c := SanitizeFilename(p)
+		if c == "" || c == "upload.bin" {
+			return "", false
+		}
+		clean = append(clean, c)
+	}
+	if len(clean) == 0 {
+		return "", false
+	}
+	return strings.Join(clean, "/"), true
+}
+
 // UploadTicket is one minted presigned PUT for the client.
 type UploadTicket struct {
 	ClientRef   string

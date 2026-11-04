@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/review/domain"
@@ -19,7 +18,7 @@ import (
 )
 
 // DB is the subset of postgres.Querier repositories need; satisfied by
-// *pgxpool.Pool and pgx.Tx.
+// postgres.Pool and postgres.Tx.
 type DB = postgres.Querier
 
 // ReviewRepository persists review tasks and the extraction rows the queue
@@ -110,10 +109,10 @@ type Service struct {
 	statsBus StatsInvalidator
 }
 
-// TxBeginner starts a unit-of-work transaction. *pgxpool.Pool satisfies it;
+// TxBeginner starts a unit-of-work transaction. postgres.Pool satisfies it;
 // tests pass a fake.
 type TxBeginner interface {
-	Begin(ctx context.Context) (pgx.Tx, error)
+	Begin(ctx context.Context) (postgres.Tx, error)
 }
 
 // StatsInvalidator clears the cached stats summary after approve.
@@ -167,7 +166,7 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]domain.Task, domain
 func (s *Service) Claim(ctx context.Context, taskID, actorID uuid.UUID) (*domain.Task, error) {
 	now := s.clock()
 	var claimed *domain.Task
-	err := s.withTx(ctx, func(tx pgx.Tx) error {
+	err := s.withTx(ctx, func(tx postgres.Tx) error {
 		t, err := s.repo.Claim(ctx, tx, taskID, actorID, now)
 		if err != nil {
 			return err
@@ -199,7 +198,7 @@ func (s *Service) CorrectFields(ctx context.Context, in CorrectInput) (*domain.E
 		}
 	}
 	var updated *domain.ExtractionSnapshot
-	err := s.withTx(ctx, func(tx pgx.Tx) error {
+	err := s.withTx(ctx, func(tx postgres.Tx) error {
 		snap, err := s.repo.GetExtraction(ctx, tx, in.ExtractionID)
 		if err != nil {
 			return err
@@ -247,7 +246,7 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (*domain.Task, *
 	now := s.clock()
 	var done *domain.Task
 	var caseID *uuid.UUID
-	err := s.withTx(ctx, func(tx pgx.Tx) error {
+	err := s.withTx(ctx, func(tx postgres.Tx) error {
 		detail, err := s.repo.Get(ctx, in.TaskID)
 		if err != nil {
 			return err
@@ -306,7 +305,7 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (*domain.Task, *
 func (s *Service) Release(ctx context.Context, taskID, actorID uuid.UUID, isAdmin bool) (*domain.Task, error) {
 	now := s.clock()
 	var out *domain.Task
-	err := s.withTx(ctx, func(tx pgx.Tx) error {
+	err := s.withTx(ctx, func(tx postgres.Tx) error {
 		detail, err := s.repo.Get(ctx, taskID)
 		if err != nil {
 			return err
@@ -344,7 +343,7 @@ func (s *Service) SweepExpiredClaims(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-func (s *Service) withTx(ctx context.Context, fn func(pgx.Tx) error) error {
+func (s *Service) withTx(ctx context.Context, fn func(postgres.Tx) error) error {
 	if s.pool == nil {
 		return kernel.Internal("review: no transaction provider wired")
 	}

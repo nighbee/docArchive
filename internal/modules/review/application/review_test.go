@@ -8,15 +8,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/review/domain"
+	"docarchive/internal/platform/postgres"
 )
 
 type fakeReviewTx struct {
-	pgx.Tx
+	postgres.Tx
 	committed  bool
 	rolledBack bool
 }
@@ -31,7 +31,7 @@ type fakeReviewPool struct {
 	txs []*fakeReviewTx
 }
 
-func (f *fakeReviewPool) Begin(_ context.Context) (pgx.Tx, error) {
+func (f *fakeReviewPool) Begin(_ context.Context) (postgres.Tx, error) {
 	tx := &fakeReviewTx{}
 	f.txs = append(f.txs, tx)
 	return tx, nil

@@ -40,7 +40,7 @@ func DecodeCursor(cursor string) (DecodedCursor, error) {
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
-		return DecodedCursor{}, fmt.Errorf("%w: malformed cursor: %v", ErrBadRequest, err)
+		return DecodedCursor{}, fmt.Errorf("%w: malformed cursor: %w", ErrBadRequest, err)
 	}
 	var p cursorPayload
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -51,14 +51,14 @@ func DecodeCursor(cursor string) (DecodedCursor, error) {
 		}
 		at, err := time.Parse(time.RFC3339Nano, parts[0])
 		if err != nil {
-			return DecodedCursor{}, fmt.Errorf("%w: malformed cursor time: %v", ErrBadRequest, err)
+			return DecodedCursor{}, fmt.Errorf("%w: malformed cursor time: %w", ErrBadRequest, err)
 		}
 		return DecodedCursor{At: at, ID: parts[1]}, nil
 	}
 	if p.ID == "" || p.At.IsZero() {
 		return DecodedCursor{}, fmt.Errorf("%w: malformed cursor", ErrBadRequest)
 	}
-	return DecodedCursor{At: p.At, ID: p.ID}, nil
+	return DecodedCursor(p), nil
 }
 
 // KeysetFragment returns the SQL fragment + args for keyset pagination over

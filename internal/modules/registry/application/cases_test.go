@@ -1,6 +1,6 @@
 // Package application tests the registry cases/search/stats use cases with
 // in-memory fakes (no Docker, no pgxpool). TxBeginner is satisfied by a stub
-// returning an embedded pgx.Tx; only Commit/Rollback run.
+// returning an embedded postgres.Tx; only Commit/Rollback run.
 package application
 
 import (
@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/registry/domain"
+	"docarchive/internal/platform/postgres"
 )
 
 // --- fakes (usecase-layer ports, in-memory) ---
@@ -71,9 +71,9 @@ func (f *casesFakeRepo) RefreshAfterExtraction(_ context.Context, _ DB, _ uuid.U
 	return nil, nil
 }
 
-// casesFakeTx satisfies pgx.Tx via embedding; Patch only needs Commit/Rollback.
+// casesFakeTx satisfies postgres.Tx via embedding; Patch only needs Commit/Rollback.
 type casesFakeTx struct {
-	pgx.Tx
+	postgres.Tx
 	commitErr error
 	committed int
 }
@@ -91,7 +91,7 @@ type casesFakePool struct {
 	calls    int
 }
 
-func (f *casesFakePool) Begin(context.Context) (pgx.Tx, error) {
+func (f *casesFakePool) Begin(context.Context) (postgres.Tx, error) {
 	f.calls++
 	if f.beginErr != nil {
 		return nil, f.beginErr

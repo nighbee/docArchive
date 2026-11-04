@@ -3,8 +3,11 @@ import { describe, it, expect } from 'vitest';
 import ruCommon from '../i18n/ru/common.json';
 import kkCommon from '../i18n/kz/common.json';
 import ruReview from '../i18n/ru/review.json';
+import kkReview from '../i18n/kz/review.json';
 import ruCases from '../i18n/ru/cases.json';
+import kkCases from '../i18n/kz/cases.json';
 import ruAdmin from '../i18n/ru/admin.json';
+import kkAdmin from '../i18n/kz/admin.json';
 
 function keys(o: unknown, prefix = ''): string[] {
   if (typeof o !== 'object' || o === null) return [prefix];
@@ -30,6 +33,20 @@ describe('i18n', () => {
     // every kk leaf exists in ru (no orphan keys)
     for (const k of keys(kkCommon)) {
       expect(get(ruCommon, k), `kk key without ru fallback: ${k}`).toBeDefined();
+    }
+  });
+  it('every ru key exists in kk (no silent ru fallback in the UI)', () => {
+    // Plan 2.4: fails when a key exists in ru but not in kz.
+    const pairs: Array<[string, unknown, unknown]> = [
+      ['common', ruCommon, kkCommon],
+      ['review', ruReview, kkReview],
+      ['cases', ruCases, kkCases],
+      ['admin', ruAdmin, kkAdmin],
+    ];
+    for (const [ns, ru, kk] of pairs) {
+      for (const k of keys(ru)) {
+        expect(get(kk, k), `ns ${ns}: missing kk key ${k}`).toBeDefined();
+      }
     }
   });
 });

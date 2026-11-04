@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/kernel"
 	extractiondomain "docarchive/internal/modules/extraction/domain"
@@ -24,7 +23,7 @@ var _ = notATx{}
 
 // Write with non-pgx.Tx must fail (wiring bug sentinel).
 func TestRegistryAudit_WriteNonTxErrors(t *testing.T) {
-	a := registryAudit{write: func(ctx context.Context, tx pgx.Tx, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error {
+	a := registryAudit{write: func(ctx context.Context, tx postgres.Tx, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error {
 		return nil
 	}}
 	// nil DB is not a pgx.Tx -> wiring-bug sentinel.
@@ -39,7 +38,7 @@ func TestRegistryAudit_WriteNonTxErrors(t *testing.T) {
 }
 
 func TestReviewAudit_WriteNonTxErrors(t *testing.T) {
-	a := reviewAudit{write: func(ctx context.Context, tx pgx.Tx, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error {
+	a := reviewAudit{write: func(ctx context.Context, tx postgres.Tx, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error {
 		return nil
 	}}
 	if err := a.Write(context.Background(), nil, nil, "a", "e", "id", nil); err == nil {

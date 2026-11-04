@@ -3,6 +3,7 @@
 package application
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -654,4 +655,121 @@ func TestStageRegistryImportValidation(t *testing.T) {
 			t.Fatalf("staged xlsx not stored, keys=%v", objs.blobs)
 		}
 	})
+}
+
+// --- ZIP intake (plan 2.1, PRD FR-1) ---
+
+func buildZip(t *testing.T, members map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range members {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("zip create %s: %v", name, err)
+		}
+		if _, err := w.Write(body); err != nil {
+			t.Fatalf("zip write %s: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+	return buf.Bytes()
+}
+
+var (
+	zipPDF  = []byte("%PDF-1.7 fake scan body 1")
+	zipJPG  = []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46}
+	zipNote = []byte("plain text notes, not a scan")
+)
+
+func TestStoreZipArchiveHappyPath(t *testing.T) {
+	// by_folder batch: archive paths become clientRefs for grouping.
+	b := openBatch()
+	b.Grouping = domain.GroupByFolder
+	svc, _, _, _, ec := newUploadServiceHarness(b)
+	body := buildZip(t, map[string][]byte{
+		"1245-21/договор.pdf": zipPDF,
+		"1245-21/заявление.jpg": zipJPG,
+	})
+	res, err := svc.StoreZipArchive(context.Background(), b.ID, "scans.zip", body)
+	if err != nil {
+		t.Fatalf("StoreZipArchive: %v", err)
+	}
+	if res.MembersTotal != 2 || res.MembersStored != 2 {
+		t.Fatalf("want 2/2 members stored, got %+v", res)
+	}
+	if len(res.Rejected) != 0 {
+		t.Fatalf("want no rejections, got %+v", res.Rejected)
+	}
+	if res.DocumentsCreated == 0 || ec.calls == 0 {
+		t.Fatalf("members must create documents + enqueue preprocess: %+v calls=%d", res, ec.calls)
+	}
+}
+
+func TestStoreZipArchiveSkipsBadMembers(t *testing.T) {
+	b := openBatch()
+	svc, _, _, _, _ := newUploadServiceHarness(b)
+	body := buildZip(t, map[string][]byte{
+		"ok.pdf":      zipPDF,
+		"notes.txt":   zipNote,       // magic sniff rejects (extension ignored)
+		"../evil.pdf": zipPDF,        // Zip-Slip rejected
+		"nested.zip":  buildZip(t, map[string][]byte{"inner.pdf": zipPDF}), // no recursion
+	})
+	res, err := svc.StoreZipArchive(context.Background(), b.ID, "mixed.zip", body)
+	if err != nil {
+		t.Fatalf("StoreZipArchive: %v", err)
+	}
+	if res.MembersStored != 1 {
+		t.Fatalf("want 1 stored (ok.pdf), got %+v", res)
+	}
+	want := map[string]bool{"unsupported_member_type": false, "unsafe_path": false}
+	for _, r := range res.Rejected {
+		if _, ok := want[r.Code]; ok {
+			want[r.Code] = true
+		}
+	}
+	for code, seen := range want {
+		if !seen {
+			t.Fatalf("want a %q rejection, got %+v", code, res.Rejected)
+		}
+	}
+}
+
+func TestStoreZipArchiveRejectsNonZip(t *testing.T) {
+	svc, _, _, _, _ := newUploadServiceHarness(openBatch())
+	if _, err := svc.StoreZipArchive(context.Background(), uuid.New(), "x.zip", []byte("not a zip")); err == nil {
+		t.Fatal("non-zip body must be 415")
+	} else if kernel.CodeOf(err) != kernel.CodeUnsupportedMediaType {
+		t.Fatalf("want 415, got %v", err)
+	}
+}
+
+func TestStoreZipArchiveCaps(t *testing.T) {
+	// Member cap: 501 distinct tiny PDFs -> archive-level too_many_members
+	// rejection, first 500 still stored. (Distinct bodies: identical bytes
+	// would all hit the same sha dedup.)
+	b := openBatch()
+	svc, _, _, _, _ := newUploadServiceHarness(b)
+	big := map[string][]byte{}
+	for i := 0; i < domain.MaxZipMembers+1; i++ {
+		big["f"+itoa(i)+".pdf"] = []byte("%PDF-1.7 member " + itoa(i))
+	}
+	res, err := svc.StoreZipArchive(context.Background(), b.ID, "big.zip", buildZip(t, big))
+	if err != nil {
+		t.Fatalf("StoreZipArchive: %v", err)
+	}
+	found := false
+	for _, r := range res.Rejected {
+		if r.Code == "too_many_members" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want too_many_members rejection, got %+v", res.Rejected)
+	}
+	if res.MembersStored != domain.MaxZipMembers {
+		t.Fatalf("want %d stored, got %d", domain.MaxZipMembers, res.MembersStored)
+	}
 }

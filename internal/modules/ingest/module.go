@@ -42,7 +42,7 @@ type Deps struct {
 func NewFull(d Deps) *Module {
 	batches := infrastructure.NewBatchRepository(d.Pool)
 	docs := infrastructure.NewDocumentRepository(d.Pool)
-	svc := application.NewServiceFull(batches, docs, d.Pool)
+	svc := application.NewServiceFull(batches, docs, postgres.BeginPool(d.Pool))
 	uploads := application.NewUploadService(application.UploadDeps{
 		Batches: batches,
 		Docs:    docs,

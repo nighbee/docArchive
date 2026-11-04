@@ -1,0 +1,18 @@
+{
+  "list": { "title": "Істер тізілімі", "empty": "Тізілім бос. Алғашқы топтаманы жүктеңіз.", "completeness": "Толықтық" },
+  "detail": { "title": "Іс карточкасы", "documents": "Құжаттар", "provenance": "Шығу тегі" },
+  "outcome": {
+    "recognized": "Танылды",
+    "rejected": "Бас тартылды",
+    "not_considered": "Қаралмады",
+    "other": "Басқа"
+  },
+  "filters": {
+    "outcome": "Нәтиже",
+    "circumstance": "Мән-жай",
+    "counterparty": "Контрагент",
+    "filedFrom": "Берілген күні (бастап)",
+    "filedTo": "Берілген күні (дейін)",
+    "hasMissing": "Олқылықтармен"
+  }
+}

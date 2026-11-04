@@ -5,6 +5,7 @@
 package http
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"mime/multipart"
@@ -261,6 +262,37 @@ func TestUploadMultipart_NonMultipart400(t *testing.T) {
 	got, _ := doIngest(t, fx.app, http.MethodPost, "/api/v1/batches/"+fx.batchID.String()+"/files", "text/plain", []byte("hello"))
 	if got != 400 {
 		t.Fatalf("status = %d want 400", got)
+	}
+}
+
+func TestUploadArchive_AllShapes(t *testing.T) {
+	fx := newIngestFixture(t)
+	target := "/api/v1/batches/" + fx.batchID.String() + "/archive"
+	// Missing file field.
+	body, ctype := newMultipartBody(t, nil, "", "", nil)
+	if got, _ := doIngest(t, fx.app, http.MethodPost, target, ctype, body.Bytes()); got != 400 {
+		t.Fatalf("missing file: status = %d want 400", got)
+	}
+	// Wrong extension.
+	body, ctype = newMultipartBody(t, nil, "file", "r.txt", []byte("hello"))
+	if got, _ := doIngest(t, fx.app, http.MethodPost, target, ctype, body.Bytes()); got != 415 {
+		t.Fatalf("non-zip: status = %d want 415", got)
+	}
+	// Happy path: one PDF member in a real zip.
+	zb2 := new(bytes.Buffer)
+	zw2 := zip.NewWriter(zb2)
+	w, _ := zw2.Create("1245-21/договор.pdf")
+	_, _ = w.Write([]byte("%PDF-1.7 fake"))
+	_ = zw2.Close()
+	body, ctype = newMultipartBody(t, nil, "file", "scans.zip", zb2.Bytes())
+	got, resp := doIngest(t, fx.app, http.MethodPost, target, ctype, body.Bytes())
+	if got != 202 {
+		t.Fatalf("zip: status = %d want 202 body=%s", got, resp)
+	}
+	for _, want := range []string{`"members_stored":1`, `"archive"`, `"documents_created":1`} {
+		if !strings.Contains(resp, want) {
+			t.Fatalf("zip response must carry %s: %s", want, resp)
+		}
 	}
 }
 

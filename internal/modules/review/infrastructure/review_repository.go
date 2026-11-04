@@ -403,8 +403,6 @@ func (r *ReviewRepository) getTx(ctx context.Context, q application.DB, id uuid.
 	return &t, nil
 }
 
-type rowScanner interface{ Scan(dest ...any) error }
-
 func scanTask(rows pgx.Rows) (domain.Task, error) {
 	var t domain.Task
 	var reason string

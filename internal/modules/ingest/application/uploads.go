@@ -1,6 +1,8 @@
 package application
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -38,7 +40,6 @@ type UploadService struct {
 	objs      ObjectStore
 	enqueuer  func(ctx context.Context, q postgres.Querier, kind queue.Kind, payload any, dedup string) error
 	hmac      []byte
-	batchSize int
 }
 
 // UploadDeps wires the uploads use case.
@@ -168,11 +169,13 @@ func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, 
 		key := uploadObjectKey(batchID, p.parsed.ClientRef, p.parsed.Filename)
 		raw, err := s.objs.Get(ctx, key)
 		if err != nil {
+			//nolint:nilerr // handled: recorded as rejection, batch continues
 			res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: p.token, Code: "not_found"})
 			return nil
 		}
 		sum := sha256.Sum256(raw)
 		if hex.EncodeToString(sum[:]) != strings.ToLower(p.parsed.SHA256) {
+			//nolint:nilerr // handled: recorded as rejection, batch continues
 			res.Rejected = append(res.Rejected, domain.CompleteRejection{UploadID: p.token, Code: "checksum_mismatch"})
 			return nil
 		}
@@ -318,6 +321,143 @@ type MultipartFile struct {
 
 // MultipartResult mirrors CompleteResult for the small-volume path.
 type MultipartResult = domain.CompleteResult
+
+// ZipResult extends CompleteResult with archive-level accounting: skipped
+// members are rejected per-member (code), so operators see exactly which
+// archive entries did not become documents and why.
+type ZipResult struct {
+	domain.CompleteResult
+	ArchiveName   string
+	MembersTotal  int
+	MembersStored int
+}
+
+// StoreZipArchive ingests a ZIP of scans (PRD FR-1, plan 2.1): unpacks to
+// validated members, stores each as a MultipartFile through the SAME
+// StoreMultipart path (sha verify, dedup, type/size checks, by_folder
+// grouping via the archive-internal path as clientRef). It is the only
+// archive entry point: nested zips and non-scan members are skipped, never
+// recursed.
+//
+// Guards: magic check (caller), member cap (500), total cap (2 GiB),
+// per-member cap (200 MiB), Zip-Slip rejection, magic-byte type sniffing.
+func (s *UploadService) StoreZipArchive(ctx context.Context, batchID uuid.UUID, archiveName string, body []byte) (*ZipResult, error) {
+	if !isZip(body) {
+		return nil, kernel.UnsupportedMediaType("only .zip scan archives are accepted")
+	}
+	res := &ZipResult{ArchiveName: domain.SanitizeFilename(archiveName)}
+	res.BatchID = batchID
+	members, rejected := unpackZipMembers(body, domain.MaxZipMembers, domain.MaxZipTotalBytes)
+	res.Rejected = append(res.Rejected, rejected...)
+	for _, m := range members {
+		res.MembersTotal++
+		name := m.Path[strings.LastIndex(m.Path, "/")+1:]
+		files := []MultipartFile{{
+			Filename:    name,
+			ContentType: m.ContentType,
+			Size:        int64(len(m.Body)),
+			Body:        m.Body,
+			Path:        dirOf(m.Path),
+		}}
+		sub, err := s.StoreMultipart(ctx, batchID, files)
+		if err != nil {
+			// StoreMultipart only errors on batch-level failures (unknown
+			// batch, storage down); per-file problems come back as rejections.
+			return nil, err
+		}
+		if len(sub.Rejected) > 0 {
+			for _, r := range sub.Rejected {
+				res.Rejected = append(res.Rejected, domain.CompleteRejection{
+					UploadID: m.Path, Code: r.Code,
+				})
+			}
+			continue
+		}
+		res.MembersStored++
+		res.Accepted += sub.Accepted
+		res.DocumentsCreated += sub.DocumentsCreated
+	}
+	return res, nil
+}
+
+// dirOf returns the folder prefix of an archive path ("" for top-level files);
+// empty means one_file_one_doc semantics in StoreMultipart.
+func dirOf(path string) string {
+	if i := strings.LastIndex(path, "/"); i > 0 {
+		return path[:i]
+	}
+	return ""
+}
+
+// unpackZipMembers extracts validated scan members from a zip archive.
+// Rejections carry member-scoped UploadID "<path>" so operators can find the
+// offending entry. Pure apart from zip parsing (no I/O, no DB).
+func unpackZipMembers(body []byte, maxMembers int, maxTotal int64) ([]domain.ZipMember, []domain.CompleteRejection) {
+	var rejected []domain.CompleteRejection
+	reject := func(id, code string) {
+		rejected = append(rejected, domain.CompleteRejection{UploadID: id, Code: code})
+	}
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		reject("archive", "unreadable_archive")
+		return nil, rejected
+	}
+	var out []domain.ZipMember
+	var total int64
+	for _, f := range zr.File {
+		if len(out) >= maxMembers {
+			reject("archive", "too_many_members")
+			break
+		}
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		path, ok := domain.SanitizeZipPath(f.Name)
+		if !ok {
+			reject(f.Name, "unsafe_path")
+			continue
+		}
+		// Zip-bomb guard: declared size first (no decompression yet), then a
+		// capped reader so lying headers cannot overrun memory.
+		if f.UncompressedSize64 > uint64(domain.MaxZipMemberBytes) {
+			reject(path, "member_too_large")
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			reject(path, "unreadable_member")
+			continue
+		}
+		member, err := io.ReadAll(io.LimitReader(rc, int64(domain.MaxZipMemberBytes)+1))
+		_ = rc.Close()
+		if err != nil {
+			reject(path, "unreadable_member")
+			continue
+		}
+		if int64(len(member)) > int64(domain.MaxZipMemberBytes) {
+			reject(path, "member_too_large")
+			continue
+		}
+		total += int64(len(member))
+		if total > maxTotal {
+			reject(path, "archive_too_large")
+			break
+		}
+		ct := domain.SniffZipContentType(member)
+		if ct == "" {
+			reject(path, "unsupported_member_type")
+			continue
+		}
+		sum := sha256.Sum256(member)
+		out = append(out, domain.ZipMember{
+			Path:        path,
+			Body:        member,
+			ContentType: ct,
+			SHA256:      hex.EncodeToString(sum[:]),
+		})
+	}
+	return out, rejected
+}
 
 // StoreMultipart persists ≤20 small files directly (no presign round-trip):
 // validates type/size, uploads to MinIO raw/{batch}/{ref}/{file}, verifies by

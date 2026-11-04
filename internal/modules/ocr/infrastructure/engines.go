@@ -57,7 +57,7 @@ func (d *DevMock) Recognize(ctx context.Context, req domain.RecognizeRequest) (d
 		hint = "rus"
 	}
 	_ = w.WriteField("lang", hint)
-	_ = w.WriteField("dpi", fmt.Sprint(dpiOr(req.DPI)))
+	_ = w.WriteField("dpi", fmt.Sprint(devmockDPI(req.DPI)))
 	fw, err := w.CreateFormFile("image", "page.png")
 	if err != nil {
 		return domain.PageResult{}, domain.NewFatal("build ocr request", err)
@@ -85,6 +85,13 @@ func (d *DevMock) Recognize(ctx context.Context, req domain.RecognizeRequest) (d
 		return domain.PageResult{}, domain.NewRetriable("read ocr body", err)
 	}
 	return decodeDevMock(raw, resp.StatusCode)
+}
+
+func devmockDPI(dpi int) int {
+	if dpi > 0 {
+		return dpi
+	}
+	return 300
 }
 
 func decodeDevMock(raw []byte, status int) (domain.PageResult, error) {

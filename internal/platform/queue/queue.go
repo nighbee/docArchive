@@ -90,7 +90,7 @@ func (q *Queue) Claim(ctx context.Context, kind Kind, workerID string) (*Job, er
 
 // Complete marks the job done inside tx, so the step's results, the next
 // step's job and the completion commit together.
-func Complete(ctx context.Context, tx pgx.Tx, jobID int64) error {
+func Complete(ctx context.Context, tx postgres.Querier, jobID int64) error {
 	_, err := tx.Exec(ctx, `UPDATE jobs SET status = 'done', locked_by = NULL, finished_at = now() WHERE id = $1`, jobID)
 	return err
 }

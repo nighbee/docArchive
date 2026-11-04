@@ -39,16 +39,16 @@ type paddleLine struct {
 	Confidence float64 `json:"confidence"`
 }
 
-// paddleResponse mirrors POST {baseURL}/predict: lines with bboxes.
-// Real engine (deploy/compose/ocr/server.py) returns {text, boxes, lang,
-// engine}; devmock-shaped stubs return {lines, confidence, lang}.
-// Both are accepted; lines win when present.
+// paddleResponse mirrors POST {baseURL}/predict and the tesseract
+// /predict-tesseract route: lines with bboxes, or flat {text, boxes} plus
+// {confidence, lang, engine}. Both are accepted; lines win when present.
 type paddleResponse struct {
 	Lines      []paddleLine `json:"lines"`
 	Text       string       `json:"text"`
 	Boxes      [][]int      `json:"boxes"`
 	Confidence float64      `json:"confidence"`
 	Lang       string       `json:"lang"`
+	Engine     string       `json:"engine"`
 }
 
 // Paddle is the primary OCR backend: POST {baseURL}/predict.

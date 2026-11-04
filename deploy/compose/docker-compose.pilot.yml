@@ -71,6 +71,7 @@ services:
     cpus: 2.0
     environment:
       OCR_BASE_URL: http://ocr:8866
+      OCR_BACKEND: paddle
       # LLM_BASE_URL is overridden per track:
       #  pilot-CPU -> http://ollama:11434/v1 (profile `llm`)
       #  pilot-GPU -> http://vllm:8000/v1 (vllm.yml)
@@ -95,6 +96,7 @@ services:
     cpus: 4.0
     environment:
       OCR_BASE_URL: http://ocr:8866
+      OCR_BACKEND: paddle
       APP_ENV: pilot
     depends_on:
       postgres: { condition: service_healthy }

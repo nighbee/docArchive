@@ -10,11 +10,17 @@ import (
 )
 
 func TestLangDPIHelpers(t *testing.T) {
-	if got := langOr("kaz"); got != "kaz" {
-		t.Fatalf("langOr hint = %q want kaz", got)
+	if got := tesseractLang("kaz"); got != "kaz" {
+		t.Fatalf("tesseractLang kaz = %q want kaz", got)
 	}
-	if got := langOr(""); got != "rus" {
-		t.Fatalf("langOr empty = %q want rus", got)
+	if got := tesseractLang("rus"); got != "rus" {
+		t.Fatalf("tesseractLang rus = %q want rus", got)
+	}
+	if got := tesseractLang("eng"); got != "eng" {
+		t.Fatalf("tesseractLang eng = %q want eng", got)
+	}
+	if got := tesseractLang(""); got != "kaz" {
+		t.Fatalf("tesseractLang empty = %q want kaz (endpoint is the Kazakh fallback)", got)
 	}
 	if got := paddleLang("kaz"); got != "kaz" {
 		t.Fatalf("paddleLang hint = %q want kaz", got)
@@ -32,9 +38,6 @@ func TestLangDPIHelpers(t *testing.T) {
 		{name: "positive passthrough", in: 150, want: 150},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := dpiOr(tc.in); got != tc.want {
-				t.Fatalf("dpiOr(%d) = %d want %d", tc.in, got, tc.want)
-			}
 			if got := paddleDPI(tc.in); got != tc.want {
 				t.Fatalf("paddleDPI(%d) = %d want %d", tc.in, got, tc.want)
 			}

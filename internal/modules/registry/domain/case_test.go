@@ -17,10 +17,10 @@ func TestCompleteness(t *testing.T) {
 		Outcome:      "recognized",
 	}
 	tests := []struct {
-		name  string
-		c     Case
+		name   string
+		c      Case
 		manual map[string]any
-		want  float64
+		want   float64
 	}{
 		{name: "full default fields", c: full, want: 1},
 		{name: "empty case", c: Case{}, want: 0},
@@ -43,9 +43,9 @@ func TestCompleteness(t *testing.T) {
 
 func TestCompletenessOf(t *testing.T) {
 	tests := []struct {
-		name         string
+		name          string
 		filled, total int
-		want         float64
+		want          float64
 	}{
 		{name: "empty total is complete", filled: 0, total: 0, want: 1},
 		{name: "half", filled: 2, total: 4, want: 0.5},
@@ -63,9 +63,9 @@ func TestCompletenessOf(t *testing.T) {
 
 func TestGuardCell(t *testing.T) {
 	tests := []struct {
-		name  string
-		in    string
-		want  string
+		name string
+		in   string
+		want string
 	}{
 		{name: "formula escaped", in: "=SUM(A1:A2)", want: "'=SUM(A1:A2)"},
 		{name: "plus escaped", in: "+cmd", want: "'+cmd"},
@@ -86,10 +86,10 @@ func TestGuardCell(t *testing.T) {
 
 func TestSearchPhrase(t *testing.T) {
 	tests := []struct {
-		name      string
-		q         string
-		isPhrase  bool
-		body      string
+		name     string
+		q        string
+		isPhrase bool
+		body     string
 	}{
 		{name: "plain query", q: "ромашка договор", isPhrase: false, body: "ромашка договор"},
 		{name: "quoted phrase", q: `"форс мажор"`, isPhrase: true, body: "форс мажор"},

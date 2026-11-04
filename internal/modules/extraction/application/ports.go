@@ -19,11 +19,15 @@ type LLMClient interface {
 	Complete(ctx context.Context, req ChatRequest) (content, model string, promptTokens, completionTokens int, err error)
 }
 
-// ChatRequest is one structured-output call.
+// ChatRequest is one structured-output call. JSONSchema, when non-nil, is
+// the extraction JSON schema: servers that support schema-guided decoding
+// (vLLM guided_json) constrain the output to it; json_object remains the
+// fallback. Validation runs either way (validateChunk).
 type ChatRequest struct {
-	System   string
-	User     string
-	SchemaID *uuid.UUID // for dedup_key / cache attribution
+	System     string
+	User       string
+	JSONSchema map[string]any
+	SchemaID   *uuid.UUID // for dedup_key / cache attribution
 }
 
 // DocumentReader loads pipeline inputs for classify/extract.

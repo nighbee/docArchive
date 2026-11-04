@@ -43,6 +43,11 @@ linters:
     rules:
       - path: _test\.go
         linters: [gosec]
+      # Test fakes must name driver types (pgx.Row, pgconn.CommandTag,
+      # pgx.Tx as the nil-tx Querier) to fake postgres.Querier without
+      # Docker. The rule still applies to all non-test code.
+      - path: _test\.go
+        linters: [depguard]
 
 formatters:
   enable: [gofmt, goimports]

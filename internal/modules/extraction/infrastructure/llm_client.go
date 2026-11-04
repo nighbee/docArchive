@@ -16,7 +16,12 @@ var _ application.LLMClient = (*Client)(nil)
 
 // Client is the OpenAI-compatible LLM backend:
 // POST {LLM_BASE_URL}/chat/completions {model, messages, temperature:0,
-// response_format:{type:json_object}}. Timeout 3m from config.LLM.Timeout.
+// response_format}. With a request JSON schema the client asks for
+// schema-guided decoding when the engine supports it:
+//   - vLLM/OpenAI json_schema:  {type: "json_schema", json_schema: {name, schema, strict}}
+//   - plain json_object servers ignore the unknown "json_schema" member and
+//     fall back to unconstrained JSON (validation still runs downstream).
+// Timeout 3m from config.LLM.Timeout.
 // ONE inline retry on truncated JSON, then the job fails retriable.
 type Client struct {
 	baseURL string
@@ -37,10 +42,27 @@ type chatMessage struct {
 }
 
 type chatRequest struct {
-	Model          string        `json:"model"`
-	Messages       []chatMessage `json:"messages"`
-	Temperature    float64       `json:"temperature"`
-	ResponseFormat map[string]string `json:"response_format"`
+	Model          string         `json:"model"`
+	Messages       []chatMessage  `json:"messages"`
+	Temperature    float64        `json:"temperature"`
+	ResponseFormat map[string]any `json:"response_format"`
+}
+
+// responseFormat builds the response_format member: schema-guided
+// json_schema when the caller supplies a JSON schema, plain json_object
+// otherwise (devmock, Ollama, older servers).
+func responseFormat(schema map[string]any) map[string]any {
+	if len(schema) == 0 {
+		return map[string]any{"type": "json_object"}
+	}
+	return map[string]any{
+		"type": "json_schema",
+		"json_schema": map[string]any{
+			"name":   "extraction",
+			"strict": true,
+			"schema": schema,
+		},
+	}
 }
 
 type chatChoice struct {
@@ -72,7 +94,7 @@ func (c *Client) Complete(ctx context.Context, req application.ChatRequest) (str
 			{Role: "user", Content: req.User},
 		},
 		Temperature:    0,
-		ResponseFormat: map[string]string{"type": "json_object"},
+		ResponseFormat: responseFormat(req.JSONSchema),
 	})
 	if err != nil {
 		return "", "", 0, 0, fmt.Errorf("llm: encode request: %w", err)

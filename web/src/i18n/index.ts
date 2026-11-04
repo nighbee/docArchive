@@ -6,6 +6,9 @@ import ruReview from './ru/review.json';
 import ruCases from './ru/cases.json';
 import ruAdmin from './ru/admin.json';
 import kkCommon from './kz/common.json';
+import kkReview from './kz/review.json';
+import kkCases from './kz/cases.json';
+import kkAdmin from './kz/admin.json';
 
 void i18n.use(initReactI18next).init({
   lng: localStorage.getItem('locale') ?? import.meta.env.VITE_DEFAULT_LOCALE ?? 'ru',
@@ -14,8 +17,7 @@ void i18n.use(initReactI18next).init({
   defaultNS: 'common',
   resources: {
     ru: { common: ruCommon, review: ruReview, cases: ruCases, admin: ruAdmin },
-    // KZ: nav + review actions translated; rest falls back to ru (plan line 123)
-    kk: { common: kkCommon, review: ruReview, cases: ruCases, admin: ruAdmin },
+    kk: { common: kkCommon, review: kkReview, cases: kkCases, admin: kkAdmin },
   },
   interpolation: { escapeValue: false },
 });

@@ -16,11 +16,11 @@ import (
 type DocType string
 
 const (
-	DocContract      DocType = "contract"
-	DocApplication   DocType = "application"
-	DocConclusion    DocType = "conclusion"
+	DocContract       DocType = "contract"
+	DocApplication    DocType = "application"
+	DocConclusion     DocType = "conclusion"
 	DocCorrespondence DocType = "correspondence"
-	DocOther         DocType = "other"
+	DocOther          DocType = "other"
 )
 
 // ValidDocType reports whether d is one of the spec DocType enum values.

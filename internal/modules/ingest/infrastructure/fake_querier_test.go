@@ -200,15 +200,6 @@ func (f *fakeQuerier) Exec(ctx context.Context, sql string, args ...any) (pgconn
 	return f.exec(ctx, sql, args...)
 }
 
-func okTag(n int64) pgconn.CommandTag {
-	if n == 0 {
-		return pgconn.NewCommandTag("SELECT 0")
-	}
-	return pgconn.NewCommandTag("UPDATE 1")
-}
-
-var errFakeDB = &scanError{"fake db error"}
-
 func TestFakeAssignNullSemantics(t *testing.T) {
 	// **string accepts NULL (nullable columns); *string rejects it.
 	// This is the exact rule that bit linkedDocuments/case_number/exports.

@@ -207,8 +207,6 @@ func okTag(n int64) pgconn.CommandTag {
 	return pgconn.NewCommandTag("UPDATE 1")
 }
 
-var errFakeDB = &scanError{"fake db error"}
-
 func TestFakeAssignNullSemantics(t *testing.T) {
 	// **string accepts NULL (nullable columns); *string rejects it.
 	// This is the exact rule that bit linkedDocuments/case_number/exports.

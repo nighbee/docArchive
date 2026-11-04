@@ -23,17 +23,17 @@ import (
 
 // registryAudit adapts the audit service Write to the registry Auditor port.
 // Registry passes its module-local DB (always a pgx.Tx at runtime); audit
-// takes pgx.Tx directly.
+// takes postgres.Tx directly.
 type registryAudit struct {
-	write func(ctx context.Context, tx pgx.Tx, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error
+	write func(ctx context.Context, tx postgres.Tx, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error
 }
 
 // Write implements registryapp.Auditor.
 func (a registryAudit) Write(ctx context.Context, tx registryapp.DB, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error {
-	gx, ok := tx.(pgx.Tx)
+	gx, ok := tx.(postgres.Tx)
 	if !ok {
-		// pgx.Tx is a struct (not pointer) — a *pgx.Tx never occurs;
-		// anything else is a wiring bug.
+		// Anything else is a wiring bug: all call sites pass the tx from
+		// postgres.WithTx, which is always a real transaction.
 		return context.DeadlineExceeded
 	}
 	return a.write(ctx, gx, actor, action, entity, entityID, diff)
@@ -41,12 +41,12 @@ func (a registryAudit) Write(ctx context.Context, tx registryapp.DB, actor *uuid
 
 // reviewAudit adapts the audit service Write to the review Auditor port.
 type reviewAudit struct {
-	write func(ctx context.Context, tx pgx.Tx, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error
+	write func(ctx context.Context, tx postgres.Tx, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error
 }
 
 // Write implements reviewapp.Auditor.
 func (a reviewAudit) Write(ctx context.Context, tx reviewapp.DB, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error {
-	gx, ok := tx.(pgx.Tx)
+	gx, ok := tx.(postgres.Tx)
 	if !ok {
 		return context.DeadlineExceeded
 	}
@@ -57,16 +57,6 @@ var (
 	_ registryapp.Auditor = registryAudit{}
 	_ reviewapp.Auditor   = reviewAudit{}
 )
-
-// pgxBeginner adapts *pgxpool.Pool to the modules' TxBeginner port.
-type pgxBeginner struct {
-	pool *pgxpool.Pool
-}
-
-// Begin implements application.TxBeginner.
-func (b pgxBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	return b.pool.Begin(ctx)
-}
 
 // exportEnqueuer submits export jobs through the platform queue.
 type exportEnqueuer struct {
@@ -177,7 +167,7 @@ func (a linkCaseAdapter) Handle(ctx context.Context, job queue.Job) (queue.Commi
 	if err != nil {
 		return nil, errBadLinkPayload
 	}
-	return func(ctx context.Context, tx pgx.Tx) error {
+	return func(ctx context.Context, tx postgres.Tx) error {
 		var fieldsRaw []byte
 		err := tx.QueryRow(ctx, `SELECT fields FROM extractions WHERE document_id = $1 ORDER BY created_at DESC LIMIT 1`, docID).Scan(&fieldsRaw)
 		if err != nil {

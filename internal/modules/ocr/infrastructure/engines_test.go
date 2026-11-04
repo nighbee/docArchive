@@ -2,6 +2,8 @@ package infrastructure
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -64,18 +66,50 @@ func TestDevMockRecognize(t *testing.T) {
 }
 
 func TestTesseractRecognize(t *testing.T) {
-	srv := devmockFixture(200, `{"lang":"kaz","confidence":0.8,"lines":[{"text":"сәлем","bbox":[0,0,9,9],"confidence":0.8}]}`)
+	// Real server shape: {text, boxes (x1,y1,x2,y2), lang, engine}.
+	// The fixture asserts the client hits /predict-tesseract with image_b64
+	// and pairs text lines with boxes.
+	var gotQuery, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/predict-tesseract" {
+			t.Errorf("path = %q, want /predict-tesseract", r.URL.Path)
+		}
+		gotQuery = r.URL.RawQuery
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"text":"сәлем\nәлем","boxes":[[0,0,9,9],[0,10,9,19]],"lang":"kaz","engine":"tesseract-kaz"}`))
+	}))
 	defer srv.Close()
 	tx := NewTesseract(srv.URL, time.Minute)
 	res, err := tx.Recognize(context.Background(), domain.RecognizeRequest{ImageBytes: []byte("img")})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if res.Engine != "tesseract" {
-		t.Fatalf("want engine label tesseract, got %s", res.Engine)
+	if gotQuery != "lang=kaz" {
+		t.Errorf("query = %q, want lang=kaz (default hint is Kazakh)", gotQuery)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(gotBody), &payload); err != nil {
+		t.Fatalf("request body is not JSON: %v", err)
+	}
+	if _, ok := payload["image_b64"]; !ok {
+		t.Errorf("request body keys = %v, want image_b64 (server contract)", payload)
+	}
+	if len(payload) != 1 {
+		t.Errorf("request body has extra keys beyond server contract: %v", payload)
+	}
+	if res.Engine != "tesseract-kaz" {
+		t.Fatalf("want engine label tesseract-kaz from server, got %s", res.Engine)
 	}
 	if res.Lang != "kaz" {
 		t.Fatalf("want kaz, got %s", res.Lang)
+	}
+	if len(res.Lines) != 2 || res.Lines[0].Text != "сәлем" || res.Lines[1].Text != "әлем" {
+		t.Fatalf("lines not paired with boxes: %+v", res.Lines)
+	}
+	if res.Lines[0].BBox != [4]int{0, 0, 9, 9} {
+		t.Fatalf("x1,y1,x2,y2 must become x,y,w,h: %+v", res.Lines[0].BBox)
 	}
 }
 

@@ -85,9 +85,6 @@ func (r *DocumentRepository) GetBySHA256(ctx context.Context, shaHex string) (*d
 	return r.Get(ctx, id)
 }
 
-// DocumentFilter scopes GET /documents.
-type docFilter = application.DocumentFilter
-
 // List returns documents newest-first (MVP limit-bound; transport adds cursor).
 func (r *DocumentRepository) List(ctx context.Context, f application.DocumentFilter) ([]domain.Document, string, error) {
 	limit := f.Limit

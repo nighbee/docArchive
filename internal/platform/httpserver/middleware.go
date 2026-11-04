@@ -100,6 +100,7 @@ func (s *PgxIdempotencyStore) Load(ctx context.Context, userID uuid.UUID, key uu
 		`SELECT status_code, response FROM idempotency_keys WHERE user_id = $1 AND key = $2`,
 		userID, key).Scan(&status, &body)
 	if err != nil {
+		//nolint:nilerr // handled: cache miss is not an error, caller proceeds uncached
 		return 0, nil, false, nil
 	}
 	return status, body, true, nil

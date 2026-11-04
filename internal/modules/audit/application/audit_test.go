@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/modules/audit/domain"
 	"docarchive/internal/platform/postgres"
@@ -50,9 +49,9 @@ func TestAuditWritePassthrough(t *testing.T) {
 	actor := uuid.New()
 	diff := map[string]any{"status": map[string]any{"new": "done"}}
 
-	// pgx.Tx satisfies postgres.Querier, so a nil tx exercises the
+	// postgres.Tx satisfies postgres.Querier, so a nil tx exercises the
 	// passthrough without any database.
-	var tx pgx.Tx
+	var tx postgres.Tx
 	if err := svc.Write(ctx, tx, &actor, "review_task.approve", "review_task", "task-1", diff); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -74,7 +73,7 @@ func TestAuditWritePassthrough(t *testing.T) {
 func TestAuditWriteNilActor(t *testing.T) {
 	store := &fakeAuditStore{}
 	svc := NewService(store)
-	var tx pgx.Tx
+	var tx postgres.Tx
 	if err := svc.Write(context.Background(), tx, nil, "login", "session", "s-1", nil); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -86,7 +85,7 @@ func TestAuditWriteNilActor(t *testing.T) {
 func TestAuditWriteError(t *testing.T) {
 	store := &fakeAuditStore{appErr: errors.New("store down")}
 	svc := NewService(store)
-	var tx pgx.Tx
+	var tx postgres.Tx
 	if err := svc.Write(context.Background(), tx, nil, "a", "e", "1", nil); !errors.Is(err, store.appErr) {
 		t.Fatalf("want store error passthrough, got %v", err)
 	}

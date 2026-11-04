@@ -8,10 +8,10 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/extraction/domain"
+	"docarchive/internal/platform/postgres"
 	"docarchive/internal/platform/queue"
 )
 
@@ -79,8 +79,9 @@ func (s *ExtractService) Handle(ctx context.Context, job queue.Job) (queue.Commi
 	model := ""
 	for i, ch := range chunks {
 		content, m, pt, ct, err := s.llm.Complete(ctx, ChatRequest{
-			System: extractSystem,
-			User:   buildExtractUser(ch, i, len(chunks), schema),
+			System:     extractSystem,
+			User:       buildExtractUser(ch, i, len(chunks), schema),
+			JSONSchema: schema.JSONSchema,
 		})
 		if err != nil {
 			return nil, err
@@ -112,7 +113,7 @@ func (s *ExtractService) Handle(ctx context.Context, job queue.Job) (queue.Commi
 		CompletionTokens:  totalCT,
 	}
 
-	return func(ctx context.Context, tx pgx.Tx) error {
+	return func(ctx context.Context, tx postgres.Tx) error {
 		if err := s.store.UpsertExtraction(ctx, tx, row); err != nil {
 			return err
 		}
@@ -305,7 +306,7 @@ func mapExtractStatus(status string, auto bool) string {
 }
 
 // lookupExtractionID reads back the row the upsert just wrote (same tx).
-func lookupExtractionID(ctx context.Context, tx pgx.Tx, docID, schemaID uuid.UUID) (uuid.UUID, error) {
+func lookupExtractionID(ctx context.Context, tx postgres.Tx, docID, schemaID uuid.UUID) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := tx.QueryRow(ctx, `SELECT id FROM extractions WHERE document_id = $1 AND schema_id = $2`, docID, schemaID).Scan(&id)
 	return id, err

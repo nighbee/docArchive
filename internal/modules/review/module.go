@@ -10,6 +10,7 @@ import (
 	"docarchive/internal/modules/review/application"
 	"docarchive/internal/modules/review/infrastructure"
 	reviewhttp "docarchive/internal/modules/review/transport/http"
+	"docarchive/internal/platform/postgres"
 )
 
 // Module is the wired review queue.
@@ -44,7 +45,7 @@ func New(d Deps, reg *registry.Module) *Module {
 			cases = reg.CaseRefresher()
 		}
 	}
-	svc := application.NewService(repo, d.Pool, d.Audit, cases, stats)
+	svc := application.NewService(repo, postgres.BeginPool(d.Pool), d.Audit, cases, stats)
 	return &Module{Service: svc, http: reviewhttp.NewHandler(svc)}
 }
 

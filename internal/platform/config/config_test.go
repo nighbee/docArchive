@@ -14,7 +14,7 @@ var allKeys = []string{
 	"DATABASE_URL", "DATABASE_MAX_CONNS", "DATABASE_MIGRATE_ON_START",
 	"S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_BUCKET", "S3_USE_SSL",
 	"S3_PRESIGN_UPLOAD_TTL", "S3_PRESIGN_DOWNLOAD_TTL",
-	"OCR_BASE_URL", "OCR_TIMEOUT",
+	"OCR_BASE_URL", "OCR_TIMEOUT", "OCR_BACKEND",
 	"LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY", "LLM_TIMEOUT",
 	"WORKER_CONCURRENCY", "OCR_CONCURRENCY", "LLM_CONCURRENCY",
 	"WORKER_POLL_INTERVAL", "WORKER_MAX_ATTEMPTS",
@@ -61,6 +61,7 @@ func TestLoad_DefaultsAndMissingDatabaseURL(t *testing.T) {
 		{"S3.PresignGetTTL", cfg.S3.PresignGetTTL, 15 * time.Minute},
 		{"OCR.BaseURL", cfg.OCR.BaseURL, "http://localhost:8090"},
 		{"OCR.Timeout", cfg.OCR.Timeout, 5 * time.Minute},
+		{"OCR.Backend", cfg.OCR.Backend, "paddle"},
 		{"LLM.BaseURL", cfg.LLM.BaseURL, "http://localhost:8090/v1"},
 		{"LLM.Model", cfg.LLM.Model, "mock"},
 		{"LLM.Timeout", cfg.LLM.Timeout, 3 * time.Minute},
@@ -93,8 +94,8 @@ func TestLoad_DefaultsAndMissingDatabaseURL(t *testing.T) {
 	if len(cfg.CORS.AllowedOrigins) != 2 || cfg.CORS.AllowedOrigins[0] != "http://localhost:3000" {
 		t.Fatalf("CORS defaults = %v", cfg.CORS.AllowedOrigins)
 	}
-	if cfg.LDAP.GroupRoleMap != nil && len(cfg.LDAP.GroupRoleMap) != 0 {
-		t.Fatalf("empty group map must stay nil/empty, got %v", cfg.LDAP.GroupRoleMap)
+	if len(cfg.LDAP.GroupRoleMap) != 0 {
+		t.Fatalf("empty group map must stay empty, got %v", cfg.LDAP.GroupRoleMap)
 	}
 }
 
@@ -114,6 +115,7 @@ func TestLoad_CustomValuesParsed(t *testing.T) {
 	t.Setenv("S3_PRESIGN_UPLOAD_TTL", "1h")
 	t.Setenv("WORKER_CONCURRENCY", "8")
 	t.Setenv("OCR_CONCURRENCY", "2")
+	t.Setenv("OCR_BACKEND", "devmock")
 	t.Setenv("LLM_CONCURRENCY", "3")
 	t.Setenv("WORKER_POLL_INTERVAL", "250ms")
 	t.Setenv("WORKER_MAX_ATTEMPTS", "7")
@@ -152,6 +154,9 @@ func TestLoad_CustomValuesParsed(t *testing.T) {
 	}
 	if cfg.Worker.PollInterval != 250*time.Millisecond || cfg.Worker.MaxAttempts != 7 {
 		t.Fatalf("Worker timing = %+v", cfg.Worker)
+	}
+	if cfg.OCR.Backend != "devmock" {
+		t.Fatalf("OCR backend = %q, want devmock", cfg.OCR.Backend)
 	}
 	if cfg.Review.ConfidenceThreshold != 0.5 {
 		t.Fatalf("Review = %+v", cfg.Review)

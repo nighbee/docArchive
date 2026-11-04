@@ -33,29 +33,29 @@ type Contract struct {
 
 // FieldProvenance is one case field with its source document.
 type FieldProvenance struct {
-	Value            any             `json:"value"`
-	SourceDocumentID *uuid.UUID      `json:"source_document_id,omitempty"`
-	PageNo           *int            `json:"page_no,omitempty"`
-	Status           string          `json:"status"`
+	Value            any        `json:"value"`
+	SourceDocumentID *uuid.UUID `json:"source_document_id,omitempty"`
+	PageNo           *int       `json:"page_no,omitempty"`
+	Status           string     `json:"status"`
 }
 
 // Case is the registry row with denormalized extraction data.
 type Case struct {
-	ID              uuid.UUID
-	CaseNumber      string
-	FiledAt         *time.Time
-	Applicant       *Organization
-	Counterparty    *Organization
-	Contract        Contract
-	Circumstance    string
-	Outcome         string
-	HasMissing      bool
-	Version         int
-	UpdatedAt       time.Time
-	Fields          map[string]FieldProvenance
-	DocumentsCount  int
-	Documents       []CaseDocument
-	RequiredFields  []string
+	ID             uuid.UUID
+	CaseNumber     string
+	FiledAt        *time.Time
+	Applicant      *Organization
+	Counterparty   *Organization
+	Contract       Contract
+	Circumstance   string
+	Outcome        string
+	HasMissing     bool
+	Version        int
+	UpdatedAt      time.Time
+	Fields         map[string]FieldProvenance
+	DocumentsCount int
+	Documents      []CaseDocument
+	RequiredFields []string
 }
 
 // CaseDocument is a lightweight linked document for GET /cases/{id}.
@@ -215,7 +215,7 @@ const (
 
 // IsPhrase reports whether the raw query is a quoted phrase ("...") with a
 // non-empty body. Phrased queries use phraseto_tsquery; everything else uses
-// plainto_tsquery. Empty quotes are not a phrase (phraseto_tsquery('') is
+// plainto_tsquery. Empty quotes are not a phrase (phraseto_tsquery(”) is
 // degenerate); the service-level min-length guard rejects them regardless.
 func IsPhrase(q string) bool {
 	t := strings.TrimSpace(q)

@@ -55,6 +55,7 @@ var AllowedExportColumns = []string{
 	"case_number", "filed_at", "applicant_name", "applicant_bin",
 	"counterparty_name", "counterparty_bin", "contract_no", "contract_date",
 	"contract_subject", "circumstance", "outcome", "completeness",
+	"source_document_id", "field_status",
 }
 
 // CreateExportInput is one POST /exports call.
@@ -73,6 +74,7 @@ type ExportService struct {
 	pool   TxBeginner
 	queue  Enqueuer
 	store  ObjectStore
+	audit  Auditor
 	linkTTL time.Duration
 }
 
@@ -80,6 +82,12 @@ type ExportService struct {
 // validate inputs (Create still works; status reads need the store).
 func NewExportService(repo ExportRepository, cases CaseRepository, pool TxBeginner, queue Enqueuer, store ObjectStore) *ExportService {
 	return &ExportService{repo: repo, cases: cases, pool: pool, queue: queue, store: store, linkTTL: 24 * time.Hour}
+}
+
+// WithAudit wires the audit port after construction (composition root only).
+func (s *ExportService) WithAudit(a Auditor) *ExportService {
+	s.audit = a
+	return s
 }
 
 // normalizeCreateInput is the pool-free validation half of Create, so unit
@@ -135,6 +143,13 @@ func (s *ExportService) Create(ctx context.Context, in CreateExportInput) (*Expo
 	if s.queue != nil {
 		if err := s.queue.EnqueueExport(ctx, tx, e.ID); err != nil {
 			return nil, kernel.DependencyUnavailable("queue unavailable", err)
+		}
+	}
+	if s.audit != nil {
+		if err := s.audit.Write(ctx, tx, &in.ActorID, "export.request", "export", e.ID.String(), map[string]any{
+			"format": e.Format, "columns": e.Columns, "filters": e.Filters,
+		}); err != nil {
+			return nil, kernel.Internal("report request_id to support")
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -214,6 +229,15 @@ func (s *ExportService) RunExport(ctx context.Context, id uuid.UUID) error {
 	if err := s.repo.MarkDone(ctx, tx2, id, key, len(rows)); err != nil {
 		return err
 	}
+	if s.audit != nil {
+		// The export row has no actor after Create, so the completion audit
+		// is actorless (worker context); the request audit has the actor.
+		if err := s.audit.Write(ctx, tx2, nil, "export.complete", "export", id.String(), map[string]any{
+			"object_key": key, "rows": len(rows), "format": e.Format,
+		}); err != nil {
+			return err
+		}
+	}
 	return tx2.Commit(ctx)
 }
 
@@ -230,14 +254,25 @@ func (s *ExportService) fetchRows(ctx context.Context, e *Export) ([]map[string]
 		return nil, err
 	}
 	filter.Limit = 500
+	needProvenance := false
+	for _, c := range e.Columns {
+		if c == "source_document_id" || c == "field_status" {
+			needProvenance = true
+			break
+		}
+	}
 	var out []map[string]string
 	for {
 		cases, next, err := s.cases.List(ctx, filter)
 		if err != nil {
 			return nil, err
 		}
-		for _, c := range cases {
-			out = append(out, projectRow(e.Columns, &c))
+		for i := range cases {
+			row := projectRow(e.Columns, &cases[i])
+			if needProvenance {
+				enrichProvenance(ctx, s.cases, &cases[i], e.Columns, row)
+			}
+			out = append(out, row)
 		}
 		if next == "" {
 			break
@@ -245,6 +280,42 @@ func (s *ExportService) fetchRows(ctx context.Context, e *Export) ([]map[string]
 		filter.Cursor = next
 	}
 	return out, nil
+}
+
+// enrichProvenance fills source_document_id/field_status columns from the
+// full case Get (provenance comes from the newest linked extraction carrying
+// each field). Errors degrade to empty cells, never fail the export.
+func enrichProvenance(ctx context.Context, repo CaseRepository, c *domain.Case, cols []string, row map[string]string) {
+	full, err := repo.Get(ctx, c.ID)
+	if err != nil || full == nil {
+		return
+	}
+	var firstDoc, statuses string
+	seenDoc, seenStatus := map[string]bool{}, map[string]bool{}
+	for name, fv := range full.Fields {
+		_ = name
+		if fv.SourceDocumentID != nil && !seenDoc[fv.SourceDocumentID.String()] {
+			seenDoc[fv.SourceDocumentID.String()] = true
+			if firstDoc == "" {
+				firstDoc = fv.SourceDocumentID.String()
+			}
+		}
+		if fv.Status != "" && !seenStatus[fv.Status] {
+			seenStatus[fv.Status] = true
+			if statuses != "" {
+				statuses += ";"
+			}
+			statuses += fv.Status
+		}
+	}
+	for _, col := range cols {
+		switch col {
+		case "source_document_id":
+			row[col] = firstDoc
+		case "field_status":
+			row[col] = statuses
+		}
+	}
 }
 
 func projectRow(cols []string, c *domain.Case) map[string]string {
@@ -278,6 +349,7 @@ func projectRow(cols []string, c *domain.Case) map[string]string {
 		"contract_subject": c.Contract.Subject, "circumstance": c.Circumstance,
 		"outcome": c.Outcome,
 		"completeness": fmt.Sprintf("%.2f", c.Completeness(nil)),
+		"source_document_id": "", "field_status": "",
 	}
 	row := make(map[string]string, len(cols))
 	for _, col := range cols {

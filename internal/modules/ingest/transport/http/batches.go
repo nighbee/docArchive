@@ -40,6 +40,7 @@ func (h *Handler) Register(r fiber.Router) {
 	r.Post("/batches/:batch_id/uploads", httpserver.RequireScope(domain.ScopeDocumentsWrite), h.requestUploads)
 	r.Post("/batches/:batch_id/uploads/complete", httpserver.RequireScope(domain.ScopeDocumentsWrite), h.completeUploads)
 	r.Post("/batches/:batch_id/files", httpserver.RequireScope(domain.ScopeDocumentsWrite), h.uploadMultipart)
+	r.Post("/batches/:batch_id/archive", httpserver.RequireScope(domain.ScopeDocumentsWrite), h.uploadZipArchive)
 	r.Post("/batches/:batch_id/registry-import", httpserver.RequireScope(domain.ScopeDocumentsWrite), h.registryImport)
 
 	r.Get("/documents", httpserver.RequireScope(domain.ScopeDocumentsRead), h.listDocuments)

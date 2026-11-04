@@ -35,14 +35,11 @@ done
 [[ -f "$ENV_FILE" ]] || { echo "ОШИБКА: $ENV_FILE не найден" >&2; exit 1; }
 
 echo "=== Шаг 1/5. Бэкап перед обновлением ==="
-bash "$SCRIPT_DIR/backup.sh" --env-file "$ENV_FILE" 2>/dev/null || {
-  echo "ВНИМАНИЕ: scripts/backup.sh отсутствует (I3-полный) — делаю pg_dump вручную"
-  # shellcheck disable=SC1090
-  set -a; source "$ENV_FILE"; set +a
-  mkdir -p ./backups
-  docker compose -f "$COMPOSE_BASE/docker-compose.yml" exec -T postgres \
-    pg_dump -U docarchive docarchive > "./backups/pre-upgrade-$(date -u +%Y%m%dT%H%M%SZ).sql"
-}
+if ! bash "$SCRIPT_DIR/backup.sh" --env-file "$ENV_FILE"; then
+  echo "ОШИБКА: backup.sh завершился с ошибкой — обновление остановлено ДО изменений." >&2
+  echo "Разберитесь с бэкапом и запустите upgrade.sh снова." >&2
+  exit 1
+fi
 
 echo "=== Шаг 2/5. Загрузка образов ==="
 WORKDIR="$(mktemp -d)"

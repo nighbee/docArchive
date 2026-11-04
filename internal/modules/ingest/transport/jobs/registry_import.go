@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/ingest/domain"
@@ -94,14 +93,14 @@ func (h *Handler) Handle(ctx context.Context, job queue.Job) (queue.Commit, erro
 		return nil, err
 	}
 	mapped := mapRows(rows, m)
-	return func(ctx context.Context, tx pgx.Tx) error {
+	return func(ctx context.Context, tx postgres.Tx) error {
 		applyMapped(ctx, tx, mapped, h.cases)
 		return queue.Complete(ctx, tx, job.ID)
 	}, nil
 }
 
 // applyMapped upserts parsed rows, skipping empty case_numbers and counting
-// per-row failures (extracted for unit testing without a pgx.Tx).
+// per-row failures (extracted for unit testing without a postgres.Tx).
 func applyMapped(ctx context.Context, tx postgres.Querier, mapped []RegistryRow, cases CaseUpserter) (upserted, skipped int) {
 	for _, r := range mapped {
 		if r.CaseNumber == "" {

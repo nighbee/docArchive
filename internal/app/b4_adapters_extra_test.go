@@ -16,16 +16,17 @@ import (
 
 	registryapp "docarchive/internal/modules/registry/application"
 	reviewapp "docarchive/internal/modules/review/application"
+	"docarchive/internal/platform/postgres"
 	"docarchive/internal/platform/queue"
 )
 
 // --- fakes (in-memory, no pool) ---
 
-// adapterTx implements pgx.Tx via embedding so the adapters' type assertion
-// (tx.(pgx.Tx)) succeeds without a live connection. Only Exec is recorded;
-// Query-family methods are never called on these paths.
+// adapterTx implements postgres.Tx via embedding so the adapters' type
+// assertion (tx.(postgres.Tx)) succeeds without a live connection.
+// Only Exec is recorded; Query-family methods are never called on these paths.
 type adapterTx struct {
-	pgx.Tx
+	postgres.Tx
 	execs int
 }
 
@@ -57,11 +58,11 @@ func (f *recQuerier) QueryRow(context.Context, string, ...any) pgx.Row { return 
 func TestRegistryAudit_WriteForwards(t *testing.T) {
 	actor := uuid.New()
 	diff := map[string]any{"status": "approved"}
-	var gotTx pgx.Tx
+	var gotTx postgres.Tx
 	var gotActor *uuid.UUID
 	var gotAction, gotEntity, gotEntityID string
 	var gotDiff map[string]any
-	a := registryAudit{write: func(_ context.Context, tx pgx.Tx, actor *uuid.UUID, action, entity, entityID string, d map[string]any) error {
+	a := registryAudit{write: func(_ context.Context, tx postgres.Tx, actor *uuid.UUID, action, entity, entityID string, d map[string]any) error {
 		gotTx, gotActor, gotAction, gotEntity, gotEntityID, gotDiff = tx, actor, action, entity, entityID, d
 		return nil
 	}}
@@ -82,7 +83,7 @@ func TestRegistryAudit_WriteForwards(t *testing.T) {
 
 func TestRegistryAudit_WritePropagatesError(t *testing.T) {
 	boom := errors.New("audit down")
-	a := registryAudit{write: func(context.Context, pgx.Tx, *uuid.UUID, string, string, string, map[string]any) error {
+	a := registryAudit{write: func(context.Context, postgres.Tx, *uuid.UUID, string, string, string, map[string]any) error {
 		return boom
 	}}
 	if err := a.Write(context.Background(), registryapp.DB(&adapterTx{}), nil, "a", "e", "id", nil); !errors.Is(err, boom) {
@@ -94,7 +95,7 @@ func TestReviewAudit_WriteForwards(t *testing.T) {
 	actor := uuid.New()
 	var gotAction string
 	var gotActor *uuid.UUID
-	a := reviewAudit{write: func(_ context.Context, _ pgx.Tx, actor *uuid.UUID, action, _, _ string, _ map[string]any) error {
+	a := reviewAudit{write: func(_ context.Context, _ postgres.Tx, actor *uuid.UUID, action, _, _ string, _ map[string]any) error {
 		gotActor, gotAction = actor, action
 		return nil
 	}}
@@ -109,7 +110,7 @@ func TestReviewAudit_WriteForwards(t *testing.T) {
 
 func TestReviewAudit_WritePropagatesError(t *testing.T) {
 	boom := errors.New("audit down")
-	a := reviewAudit{write: func(context.Context, pgx.Tx, *uuid.UUID, string, string, string, map[string]any) error {
+	a := reviewAudit{write: func(context.Context, postgres.Tx, *uuid.UUID, string, string, string, map[string]any) error {
 		return boom
 	}}
 	if err := a.Write(context.Background(), reviewapp.DB(&adapterTx{}), nil, "a", "e", "id", nil); !errors.Is(err, boom) {

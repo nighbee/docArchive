@@ -62,4 +62,19 @@ if [[ "$PROFILE" != "dev" && -f "$ENV_FILE" ]]; then
   fi
 fi
 
+# NFR "Безопасность": данные лежат на шифрованном томе (LUKS2, см.
+# docs/runbooks/install.md). Предупреждаем, но не прерываем: в dev и на
+# готовых хостах контура том может быть зашифрован иначе.
+if [[ "$PROFILE" != "dev" ]]; then
+  DATA_DIR="/var/lib/docarchive"
+  if [[ -d "$DATA_DIR" ]]; then
+    crypt_dev=$(df "$DATA_DIR" 2>/dev/null | tail -1 | awk '{print $1}')
+    if [[ -n "$crypt_dev" && "$crypt_dev" != /dev/mapper/* ]]; then
+      echo "ПРЕДУПРЕЖДЕНИЕ: $DATA_DIR НЕ на dm-crypt ($crypt_dev) — данные на диске не зашифрованы (см. docs/runbooks/install.md § Шифрование)" >&2
+    fi
+  else
+    echo "ПРЕДУПРЕЖДЕНИЕ: каталог $DATA_DIR отсутствует — создайте его на LUKS2-томе до install.sh (см. docs/runbooks/install.md § Шифрование)" >&2
+  fi
+fi
+
 echo "OK: все обязательные переменные профиля '$PROFILE' на месте."

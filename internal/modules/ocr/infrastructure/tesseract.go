@@ -16,16 +16,19 @@ import (
 
 var _ application.Recognizer = (*Tesseract)(nil)
 
-// Tesseract is the CPU fallback backend: POST {baseURL}/ocr.
+// Tesseract is the CPU/Kazakh fallback backend: POST {baseURL}/predict-tesseract?lang={kaz|rus|eng}.
 // It runs when paddle 5xxes or returns mean confidence < 0.5.
-// Same wire contract as devmock so CI fixtures double as its tests.
+// Wire contract matches deploy/compose/ocr/server.py (frozen):
+//
+//	POST /predict-tesseract?lang=kaz  {"image_b64": "<base64 png/jpg>"}
+//	-> {"text": str, "boxes": [[x1,y1,x2,y2]...], "lang": str, "engine": "tesseract-{lang}"}
 type Tesseract struct {
 	baseURL string
 	client  *http.Client
 }
 
-// NewTesseract builds the fallback backend (stub HTTP until the
-// tesseract sidecar lands; contract matches devmock POST /ocr).
+// NewTesseract builds the fallback backend (default http://ocr:8866,
+// same service as paddle on a different route).
 func NewTesseract(baseURL string, timeout time.Duration) *Tesseract {
 	return &Tesseract{baseURL: baseURL, client: &http.Client{Timeout: timeout}}
 }
@@ -36,14 +39,13 @@ func (t *Tesseract) Name() string { return "tesseract" }
 // Recognize implements Recognizer.
 func (t *Tesseract) Recognize(ctx context.Context, req domain.RecognizeRequest) (domain.PageResult, error) {
 	payload, err := json.Marshal(map[string]any{
-		"image": imageB64(req.ImageBytes),
-		"lang":  langOr(req.LangHint),
-		"dpi":   dpiOr(req.DPI),
+		"image_b64": imageB64(req.ImageBytes),
 	})
 	if err != nil {
 		return domain.PageResult{}, domain.NewFatal("encode tesseract request", err)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, t.baseURL+"/ocr", bytes.NewReader(payload))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		t.baseURL+"/predict-tesseract?lang="+tesseractLang(req.LangHint), bytes.NewReader(payload))
 	if err != nil {
 		return domain.PageResult{}, domain.NewFatal("build tesseract POST", err)
 	}
@@ -63,26 +65,33 @@ func (t *Tesseract) Recognize(ctx context.Context, req domain.RecognizeRequest) 
 	if resp.StatusCode != http.StatusOK {
 		return domain.PageResult{}, domain.NewFatal(fmt.Sprintf("tesseract status %d", resp.StatusCode), nil)
 	}
-	res, err := decodeDevMock(raw, resp.StatusCode)
-	if err != nil {
-		return domain.PageResult{}, err
+	var out paddleResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return domain.PageResult{}, domain.NewRetriable("decode tesseract response", err)
 	}
-	res.Engine = "tesseract"
+	lines := normalizePaddleLines(out)
+	res := domain.PageResult{Lines: lines, Confidence: out.Confidence, Lang: out.Lang, Engine: out.Engine}
+	if res.Engine == "" {
+		res.Engine = "tesseract"
+	}
+	if res.Lang == "" {
+		res.Lang = domain.DetectLang(joinPaddleLines(lines))
+	}
 	return res, nil
 }
 
 func imageB64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
-func langOr(hint string) string {
-	if hint != "" {
-		return hint
+// tesseractLang maps our lang hints onto the server's allowed set
+// (kaz, rus, eng, kaz+rus, kaz+eng). The endpoint is the Kazakh/CPU
+// fallback, so anything unrecognized defaults to kaz.
+func tesseractLang(hint string) string {
+	switch hint {
+	case "rus", "ru":
+		return "rus"
+	case "eng", "en":
+		return "eng"
+	default:
+		return "kaz"
 	}
-	return "rus"
-}
-
-func dpiOr(dpi int) int {
-	if dpi > 0 {
-		return dpi
-	}
-	return 300
 }

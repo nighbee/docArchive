@@ -25,46 +25,6 @@ type fakeRow struct {
 
 func (r fakeRow) Scan(dest ...any) error { return r.scan(dest...) }
 
-// fakeRows is a scripted pgx.Rows: embeds the interface for the 20+ methods
-// we don't touch, overrides iteration + Scan + Err + Close.
-type fakeRows struct {
-	pgx.Rows
-	rows [][]any
-	i    int
-	err  error
-}
-
-func (r *fakeRows) Next() bool {
-	r.i++
-	return r.i <= len(r.rows)
-}
-
-func (r *fakeRows) Scan(dest ...any) error {
-	row := r.rows[r.i-1]
-	if len(dest) != len(row) {
-		// Simulate pgx strictness lightly: too few dests is a caller bug.
-		for i := range dest {
-			if i >= len(row) {
-				return errScanMismatch
-			}
-			if err := assign(dest[i], row[i]); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	for i := range dest {
-		if err := assign(dest[i], row[i]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (r *fakeRows) Err() error { return r.err }
-
-func (r *fakeRows) Close() {}
-
 type scanError struct{ msg string }
 
 func (e *scanError) Error() string { return e.msg }
@@ -206,8 +166,6 @@ func okTag(n int64) pgconn.CommandTag {
 	}
 	return pgconn.NewCommandTag("UPDATE 1")
 }
-
-var errFakeDB = &scanError{"fake db error"}
 
 func TestFakeAssignNullSemantics(t *testing.T) {
 	// **string accepts NULL (nullable columns); *string rejects it.

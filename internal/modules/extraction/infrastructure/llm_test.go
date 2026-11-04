@@ -4,6 +4,7 @@ package infrastructure
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,6 +32,67 @@ func llmStub(status int, body string) *httptest.Server {
 
 func chatReq() application.ChatRequest {
 	return application.ChatRequest{System: "sys", User: `{"text":"hi"}`}
+}
+
+func TestLLMResponseFormatFallback(t *testing.T) {
+	// No schema: plain json_object for devmock/Ollama/older servers.
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{}"}}]}`))
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "m", "", time.Minute)
+	if _, _, _, _, err := c.Complete(context.Background(), chatReq()); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	rf, ok := got["response_format"].(map[string]any)
+	if !ok {
+		t.Fatalf("response_format missing: %v", got)
+	}
+	if rf["type"] != "json_object" {
+		t.Fatalf("response_format = %v, want json_object", rf)
+	}
+	if _, has := rf["json_schema"]; has {
+		t.Fatalf("fallback must not carry json_schema: %v", rf)
+	}
+}
+
+func TestLLMResponseFormatSchemaGuided(t *testing.T) {
+	// With a schema: vLLM/OpenAI json_schema with strict decoding.
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{}"}}]}`))
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "m", "", time.Minute)
+	schema := map[string]any{"type": "object", "properties": map[string]any{"case_number": map[string]any{"type": "string"}}}
+	req := chatReq()
+	req.JSONSchema = schema
+	if _, _, _, _, err := c.Complete(context.Background(), req); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	rf, ok := got["response_format"].(map[string]any)
+	if !ok {
+		t.Fatalf("response_format missing: %v", got)
+	}
+	if rf["type"] != "json_schema" {
+		t.Fatalf("response_format = %v, want json_schema", rf)
+	}
+	js, ok := rf["json_schema"].(map[string]any)
+	if !ok {
+		t.Fatalf("json_schema member missing: %v", rf)
+	}
+	if js["name"] != "extraction" || js["strict"] != true {
+		t.Fatalf("json_schema envelope wrong: %v", js)
+	}
+	inner, ok := js["schema"].(map[string]any)
+	if !ok || inner["type"] != "object" {
+		t.Fatalf("inner schema not passed through: %v", js)
+	}
 }
 
 func TestLLMCompleteHappyPath(t *testing.T) {

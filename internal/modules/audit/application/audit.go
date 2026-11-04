@@ -6,7 +6,6 @@ import (
 	"context"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/modules/audit/domain"
 	"docarchive/internal/platform/postgres"
@@ -27,7 +26,7 @@ func NewService(store Store) *Service { return &Service{store: store} }
 
 // Write appends one entry in tx (call from every mutating service).
 // requestID threads the caller's X-Request-Id for traceability.
-func (s *Service) Write(ctx context.Context, tx pgx.Tx, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error {
+func (s *Service) Write(ctx context.Context, tx postgres.Tx, actor *uuid.UUID, action, entity, entityID string, diff map[string]any) error {
 	return s.store.Append(ctx, tx, domain.Entry{
 		ActorID: actor, Action: action, Entity: entity, EntityID: entityID, Diff: diff,
 	})

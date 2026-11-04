@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"docarchive/internal/kernel"
@@ -91,10 +90,10 @@ func (s *stubPreObjectStore) Put(_ context.Context, key, _ string, body []byte) 
 	return nil
 }
 
-// fakePreTx satisfies pgx.Tx via embedding; only Exec is exercised
+// fakePreTx satisfies postgres.Tx via embedding; only Exec is exercised
 // (queue.Enqueue / queue.Complete).
 type fakePreTx struct {
-	pgx.Tx
+	postgres.Tx
 }
 
 func (fakePreTx) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {

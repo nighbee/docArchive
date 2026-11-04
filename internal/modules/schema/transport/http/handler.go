@@ -159,9 +159,9 @@ func (h *Handler) activate(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if _, n, err := h.svc.Activate(c.UserContext(), id, mode); err != nil {
+	_, n, err := h.svc.Activate(c.UserContext(), id, mode)
+	if err != nil {
 		return err
-	} else {
-		return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"jobs_queued": n})
 	}
+	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"jobs_queued": n})
 }

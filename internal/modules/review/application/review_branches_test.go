@@ -11,17 +11,17 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/review/domain"
+	"docarchive/internal/platform/postgres"
 )
 
 // --- fakes (usecase-layer ports, in-memory) ---
 
 type branchReviewTx struct {
-	pgx.Tx
+	postgres.Tx
 	committed int
 	commitErr error
 }
@@ -43,7 +43,7 @@ type branchReviewPool struct {
 	beginCalls int
 }
 
-func (f *branchReviewPool) Begin(context.Context) (pgx.Tx, error) {
+func (f *branchReviewPool) Begin(context.Context) (postgres.Tx, error) {
 	f.beginCalls++
 	if f.beginErr != nil {
 		return nil, f.beginErr

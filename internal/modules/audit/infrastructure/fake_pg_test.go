@@ -18,13 +18,6 @@ import (
 
 var _ postgres.Querier = (*fakeQuerier)(nil)
 
-// fakeRow is a scripted pgx.Row.
-type fakeRow struct {
-	scan func(dest ...any) error
-}
-
-func (r fakeRow) Scan(dest ...any) error { return r.scan(dest...) }
-
 // fakeRows is a scripted pgx.Rows: embeds the interface for the 20+ methods
 // we don't touch, overrides iteration + Scan + Err + Close.
 type fakeRows struct {

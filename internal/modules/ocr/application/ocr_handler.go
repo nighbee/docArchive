@@ -9,10 +9,10 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/ocr/domain"
+	"docarchive/internal/platform/postgres"
 	"docarchive/internal/platform/queue"
 )
 
@@ -63,7 +63,8 @@ func (s *OCRService) Handle(ctx context.Context, job queue.Job) (queue.Commit, e
 	}
 	pageCount, perr := domain.DetectPageCount(contentType, raw)
 	if perr != nil {
-		return func(ctx context.Context, tx pgx.Tx) error {
+		//nolint:nilerr // handled: fatal input becomes a failed-document commit, no retry burn
+		return func(ctx context.Context, tx postgres.Tx) error {
 			if ferr := s.docs.Fail(ctx, tx, docID, domain.ErrUnreadableFile.Error()); ferr != nil {
 				return ferr
 			}
@@ -156,7 +157,7 @@ func (s *OCRService) Handle(ctx context.Context, job queue.Job) (queue.Commit, e
 		return nil, fmt.Errorf("storage put %s: %w", artifactKey, err)
 	}
 
-	return func(ctx context.Context, tx pgx.Tx) error {
+	return func(ctx context.Context, tx postgres.Tx) error {
 		if err := s.pages.UpsertPages(ctx, tx, docID, rows); err != nil {
 			return err
 		}

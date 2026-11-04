@@ -237,6 +237,61 @@ func TestValidateUploadFileBoundaries(t *testing.T) {
 	}
 }
 
+func TestSanitizeZipPath(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+		ok   bool
+	}{
+		{name: "simple file", in: "scan.pdf", want: "scan.pdf", ok: true},
+		{name: "nested cyrillic", in: "1245-21/договор.pdf", want: "1245-21/договор.pdf", ok: true},
+		{name: "backslashes normalized", in: `1245-21\заявление.jpg`, want: "1245-21/заявление.jpg", ok: true},
+		{name: "dot segments dropped", in: "a/./b.pdf", want: "a/b.pdf", ok: true},
+		{name: "dotdot escape", in: "../etc/passwd", ok: false},
+		{name: "nested dotdot", in: "a/../../b.pdf", ok: false},
+		{name: "absolute unix", in: "/etc/passwd", ok: false},
+		{name: "absolute windows", in: `C:\scan.pdf`, ok: false},
+		{name: "drive relative", in: "C:scan.pdf", ok: false},
+		{name: "empty", in: "", ok: false},
+		{name: "blank segment collapses", in: "a//b.pdf", want: "a/b.pdf", ok: true},
+		{name: "control chars stripped", in: "a\x00b/c.pdf", want: "ab/c.pdf", ok: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := SanitizeZipPath(tt.in)
+			if ok != tt.ok || (ok && got != tt.want) {
+				t.Fatalf("SanitizeZipPath(%q) = (%q, %v), want (%q, %v)", tt.in, got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
+func TestSniffZipContentType(t *testing.T) {
+	tests := []struct {
+		name string
+		body []byte
+		want string
+	}{
+		{name: "pdf", body: []byte("%PDF-1.7 fake"), want: "application/pdf"},
+		{name: "jpeg", body: []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00}, want: "image/jpeg"},
+		{name: "png", body: []byte("\x89PNG\r\n\x1a\nfake"), want: "image/png"},
+		{name: "tiff little-endian", body: []byte{'I', 'I', 42, 0, 1}, want: "image/tiff"},
+		{name: "tiff big-endian", body: []byte{'M', 'M', 0, 42, 1}, want: "image/tiff"},
+		{name: "text rejected", body: []byte("hello world, not a scan"), want: ""},
+		{name: "nested zip rejected (no recursion)", body: []byte{'P', 'K', 3, 4, 1}, want: ""},
+		{name: "empty rejected", body: nil, want: ""},
+		{name: "truncated magic rejected", body: []byte("%PD"), want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := SniffZipContentType(tt.body); got != tt.want {
+				t.Fatalf("SniffZipContentType = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSanitizeFilenameEdges(t *testing.T) {
 	tests := []struct {
 		name string

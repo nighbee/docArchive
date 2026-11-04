@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/registry/domain"
@@ -23,7 +22,7 @@ type DB = postgres.Querier
 
 // TxBeginner starts a unit-of-work transaction.
 type TxBeginner interface {
-	Begin(ctx context.Context) (pgx.Tx, error)
+	Begin(ctx context.Context) (postgres.Tx, error)
 }
 
 // Auditor appends audit rows in the caller's transaction (wired in app).

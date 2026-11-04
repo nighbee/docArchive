@@ -156,6 +156,55 @@ func (h *Handler) uploadMultipart(c *fiber.Ctx) error {
 	})
 }
 
+// uploadZipArchive implements POST /batches/{id}/archive (ZIP of scans,
+// PRD FR-1): one multipart "file" field (.zip), unpacked by
+// UploadService.StoreZipArchive with per-member validation.
+func (h *Handler) uploadZipArchive(c *fiber.Ctx) error {
+	if h.uploads == nil {
+		return kernel.Internal("uploads service not wired")
+	}
+	batchID, err := uuid.Parse(c.Params("batch_id"))
+	if err != nil {
+		return kernel.ErrNotFound
+	}
+	fh, err := c.FormFile("file")
+	if err != nil {
+		return kernel.BadRequest("zip archive is required (multipart field \"file\")")
+	}
+	if !strings.HasSuffix(strings.ToLower(fh.Filename), ".zip") {
+		return kernel.UnsupportedMediaType("only .zip scan archives are accepted")
+	}
+	if fh.Size > domain.MaxZipTotalBytes {
+		return kernel.PayloadTooLarge("archive exceeds 2 GiB")
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return kernel.BadRequest("cannot read upload: " + fh.Filename)
+	}
+	body, err := io.ReadAll(io.LimitReader(f, domain.MaxZipTotalBytes+1))
+	_ = f.Close()
+	if err != nil {
+		return kernel.BadRequest("cannot read upload: " + fh.Filename)
+	}
+	if int64(len(body)) > domain.MaxZipTotalBytes {
+		return kernel.PayloadTooLarge("archive exceeds 2 GiB")
+	}
+	res, err := h.uploads.StoreZipArchive(c.UserContext(), batchID, fh.Filename, body)
+	if err != nil {
+		return err
+	}
+	rej := make([]fiber.Map, 0, len(res.Rejected))
+	for _, r := range res.Rejected {
+		rej = append(rej, fiber.Map{"upload_id": r.UploadID, "code": r.Code})
+	}
+	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+		"accepted": res.Accepted, "rejected": rej,
+		"documents_created": res.DocumentsCreated,
+		"archive":           fiber.Map{"name": res.ArchiveName, "members_total": res.MembersTotal, "members_stored": res.MembersStored},
+		"batch":             fiber.Map{"id": res.BatchID.String()},
+	})
+}
+
 // registryImport implements POST /batches/{id}/registry-import (xlsx + mapping).
 func (h *Handler) registryImport(c *fiber.Ctx) error {
 	batchID, err := uuid.Parse(c.Params("batch_id"))

@@ -4,8 +4,6 @@ import (
 	"context"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/ingest/domain"
@@ -26,7 +24,7 @@ type DocumentFilter struct {
 type Service struct {
 	batches BatchRepository
 	docs    DocumentRepository
-	pool    *pgxpool.Pool
+	pool    postgres.Pool
 }
 
 // NewService wires batch reads; NewServiceFull adds documents + pool for
@@ -35,8 +33,9 @@ func NewService(batches BatchRepository) *Service {
 	return &Service{batches: batches}
 }
 
-// NewServiceFull wires the full ingest service.
-func NewServiceFull(batches BatchRepository, docs DocumentRepository, pool *pgxpool.Pool) *Service {
+// NewServiceFull wires the full ingest service. The pool is the
+// postgres.Pool port (production passes postgres.BeginPool(d.Pool)).
+func NewServiceFull(batches BatchRepository, docs DocumentRepository, pool postgres.Pool) *Service {
 	return &Service{batches: batches, docs: docs, pool: pool}
 }
 
@@ -136,7 +135,7 @@ func (s *Service) Reprocess(ctx context.Context, id uuid.UUID, fromStep string) 
 		kind = queue.KindExtract
 	}
 	var jobID int64
-	err = postgres.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.WithTx(ctx, s.pool, func(tx postgres.Tx) error {
 		if err := s.docs.ResetForReprocess(ctx, tx, id, to); err != nil {
 			return err
 		}
