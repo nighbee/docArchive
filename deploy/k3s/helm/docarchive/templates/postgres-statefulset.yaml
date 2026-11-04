@@ -1,5 +1,6 @@
 # PostgreSQL 16 StatefulSet (MVP: 1 реплика; streaming-реплика — флагом позже).
-# PITR: pgBackRest sidecar + CronJob (см. backup-cronjob, добавляется в I3 полном).
+# Плановые логические бэкапы (pg_dump + MinIO) — CronJob в templates/jobs/backup-cronjob.yaml (backup.enabled).
+# PITR (pgBackRest sidecar, WAL-архив) пока НЕ подключён — отдельно, в I3 полном.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

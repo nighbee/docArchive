@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"docarchive/internal/kernel"
+	"docarchive/internal/platform/postgres"
 	reviewapp "docarchive/internal/modules/review/application"
 	reviewinfra "docarchive/internal/modules/review/infrastructure"
 	"docarchive/test/integration/support"
@@ -214,7 +215,7 @@ func TestReviewService_CorrectFieldsVersionConflict(t *testing.T) {
 	pool := newTestPool(t, tdb)
 	ctx := context.Background()
 	repo := reviewinfra.NewReviewRepository(pool)
-	svc := reviewapp.NewService(repo, pool, nil, nil, nil)
+	svc := reviewapp.NewService(repo, postgres.BeginPool(pool), nil, nil, nil)
 
 	_, extractionID, _ := seedReviewFixture(t, pool, []string{}, map[string]any{"applicant": okField("Acme")}, nil)
 	actor := createTestUser(t, pool)
@@ -275,7 +276,7 @@ func TestReviewService_Approve(t *testing.T) {
 	pool := newTestPool(t, tdb)
 	ctx := context.Background()
 	repo := reviewinfra.NewReviewRepository(pool)
-	svc := reviewapp.NewService(repo, pool, nil, nil, nil)
+	svc := reviewapp.NewService(repo, postgres.BeginPool(pool), nil, nil, nil)
 
 	t.Run("required fields missing 422", func(t *testing.T) {
 		taskID, _, _ := seedReviewFixture(t, pool,
@@ -335,7 +336,7 @@ func TestReviewService_Release(t *testing.T) {
 	pool := newTestPool(t, tdb)
 	ctx := context.Background()
 	repo := reviewinfra.NewReviewRepository(pool)
-	svc := reviewapp.NewService(repo, pool, nil, nil, nil)
+	svc := reviewapp.NewService(repo, postgres.BeginPool(pool), nil, nil, nil)
 
 	taskID, _, _ := seedReviewFixture(t, pool, []string{}, map[string]any{"f1": okField("z")}, nil)
 	owner := createTestUser(t, pool)

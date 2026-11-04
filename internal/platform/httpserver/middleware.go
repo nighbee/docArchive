@@ -45,6 +45,10 @@ func AuthFromContext(c *fiber.Ctx) (*AuthContext, bool) {
 // SetAuthContext stores the resolved caller for downstream handlers.
 func SetAuthContext(c *fiber.Ctx, ac *AuthContext) {
 	c.Locals(authContextKey, ac)
+	if ac != nil {
+		// Services below the transport read the caller for audit rows.
+		c.SetUserContext(kernel.WithActor(c.UserContext(), ac.UserID))
+	}
 }
 
 // HasScope reports whether the caller holds a scope (admin wildcard aside:

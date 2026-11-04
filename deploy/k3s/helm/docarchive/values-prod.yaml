@@ -21,8 +21,11 @@ ingress:
 
 postgres:
   storage: 500Gi
-  backup:
-    enabled: true
+
+backup:
+  enabled: true
+  persistence:
+    size: 1Ti
 
 minio:
   storage: 1Ti

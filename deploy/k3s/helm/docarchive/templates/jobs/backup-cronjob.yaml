@@ -1,0 +1,86 @@
+{{- if .Values.backup.enabled }}
+# Плановые логические бэкапы: scripts/backup.sh в BACKUP_MODE=direct (pg_dump + mc, архив .tar.zst).
+# Два CronJob: ежедневный (backup.schedule, инкремент по смыслу) и еженедельный --full (backup.fullSchedule,
+# включает env в архив). Retention: BACKUP_KEEP = backup.retention. Образ: deploy/docker/backup.Dockerfile.
+# Включается backup.enabled=true (по умолчанию выключено). PITR (pgBackRest) сюда не входит.
+{{- if and .Values.backup.persistence.enabled (not .Values.backup.persistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-backups
+  namespace: {{ include "docarchive.namespace" . }}
+  labels:
+    {{- include "docarchive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- include "docarchive.storageClass" . | nindent 2 }}
+  resources:
+    requests: { storage: {{ .Values.backup.persistence.size | quote }} }
+---
+{{- end }}
+{{- $jobs := list
+      (dict "name" "daily" "schedule" .Values.backup.schedule "full" false)
+      (dict "name" "full" "schedule" .Values.backup.fullSchedule "full" true) }}
+{{- range $job := $jobs }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $.Release.Name }}-backup-{{ $job.name }}
+  namespace: {{ include "docarchive.namespace" $ }}
+  labels:
+    {{- include "docarchive.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ $job.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          labels:
+            {{- include "docarchive.labels" $ | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          securityContext: { runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: { type: RuntimeDefault } }
+          containers:
+            - name: backup
+              image: {{ include "docarchive.image" (dict "Values" $.Values "image" $.Values.backup.image) }}
+              imagePullPolicy: {{ $.Values.imagePullPolicy }}
+              command: ["/usr/local/bin/backup.sh"]
+              args: ["--out-dir", "/backups"{{ if $job.full }}, "--full"{{ end }}]
+              env:
+                - name: BACKUP_MODE
+                  value: direct
+                - name: BACKUP_KEEP
+                  value: {{ $.Values.backup.retention | quote }}
+                {{- include "docarchive.env" $ | nindent 16 }}
+              resources:
+                requests: { cpu: 100m, memory: 256Mi }
+                limits: { cpu: "1", memory: 1Gi }
+              volumeMounts:
+                - { name: backups, mountPath: /backups }
+                - { name: tmp, mountPath: /tmp }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+          volumes:
+            - name: backups
+              {{- if .Values.backup.persistence.enabled }}
+              persistentVolumeClaim:
+                claimName: {{ .Values.backup.persistence.existingClaim | default (printf "%s-backups" $.Release.Name) }}
+              {{- else }}
+              emptyDir: {}   # бэкапы НЕ переживают под — только для проверки пайплайна
+              {{- end }}
+            - name: tmp
+              emptyDir: {}
+---
+{{- end }}
+{{- end }}

@@ -9,6 +9,8 @@ import (
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/identity/domain"
+	"docarchive/internal/platform/auditlog"
+	"docarchive/internal/platform/postgres"
 )
 
 // UserService manages admin-owned users. Passwords are generated server-side
@@ -17,10 +19,27 @@ type UserService struct {
 	users  UserStore
 	hasher PasswordHasher
 	now    func() time.Time
+
+	auditPool postgres.Beginner
+	audit     auditlog.WriteFunc
 }
 
 func NewUserService(users UserStore, hasher PasswordHasher) *UserService {
 	return &UserService{users: users, hasher: hasher, now: time.Now}
+}
+
+// WithAudit enables the user audit journal (user.create / user.update).
+func (s *UserService) WithAudit(pool postgres.Beginner, w auditlog.WriteFunc) *UserService {
+	s.auditPool = pool
+	s.audit = w
+	return s
+}
+
+func statusOf(disabled bool) string {
+	if disabled {
+		return "blocked"
+	}
+	return "active"
 }
 
 type CreateUserInput struct {
@@ -61,6 +80,10 @@ func (s *UserService) Create(ctx context.Context, in CreateUserInput) (*CreateUs
 	if err := s.users.Create(ctx, u, hash); err != nil {
 		return nil, err
 	}
+	if err := auditlog.Record(ctx, s.auditPool, s.audit, "user.create", "user", u.ID.String(),
+		map[string]any{"login": u.Login, "role": string(u.Role), "provider": u.Source}); err != nil {
+		return nil, err
+	}
 	return &CreateUserResult{User: u, TemporaryPasswd: temp}, nil
 }
 
@@ -74,6 +97,7 @@ func (s *UserService) Update(ctx context.Context, id uuid.UUID, in UpdateUserInp
 	if err != nil {
 		return nil, err
 	}
+	oldRole, oldDisabled := u.Role, u.Disabled
 	if in.Role != nil {
 		if !domain.ValidRole(*in.Role) {
 			return nil, kernel.ValidationFailed("invalid user", []kernel.FieldError{{Field: "role", Code: "enum", Message: "operator|analyst|manager|admin|service"}})
@@ -92,6 +116,16 @@ func (s *UserService) Update(ctx context.Context, id uuid.UUID, in UpdateUserInp
 	}
 	u.UpdatedAt = s.now()
 	if err := s.users.Update(ctx, u); err != nil {
+		return nil, err
+	}
+	diff := map[string]any{}
+	if u.Role != oldRole {
+		diff["role"] = map[string]any{"old": string(oldRole), "new": string(u.Role)}
+	}
+	if u.Disabled != oldDisabled {
+		diff["status"] = map[string]any{"old": statusOf(oldDisabled), "new": statusOf(u.Disabled)}
+	}
+	if err := auditlog.Record(ctx, s.auditPool, s.audit, "user.update", "user", id.String(), diff); err != nil {
 		return nil, err
 	}
 	return u, nil

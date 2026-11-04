@@ -18,6 +18,7 @@ import (
 	"docarchive/internal/modules/schema"
 	"docarchive/internal/modules/webhooks"
 	"docarchive/internal/platform/httpserver"
+	"docarchive/internal/platform/postgres"
 )
 
 func runAPI(ctx context.Context, d Deps) error {
@@ -42,6 +43,16 @@ func runAPI(ctx context.Context, d Deps) error {
 	eventsMod := events.New()
 	schemaMod := schema.New(d.Pool)
 	webhooksMod := webhooks.New(d.Pool, eventsMod.Hub, d.Cfg.Env == "prod", httpserver.ObserveWebhook)
+
+	// Audit journal wiring for mutating services outside the registry/review
+	// modules (those take their Auditor through their Deps). The pool-backed
+	// write func lets each service record rows in its own transaction.
+	auditWrite := auditMod.Service.Write
+	auditPool := postgres.BeginPool(d.Pool)
+	identityMod.Users.WithAudit(auditPool, auditWrite)
+	identityMod.Keys.WithAudit(auditPool, auditWrite)
+	schemaMod.Service.WithAudit(auditPool, auditWrite)
+	webhooksMod.Service.WithAudit(auditPool, auditWrite)
 
 	// Webhook fan-out runs as a background goroutine in the api process with
 	// graceful ctx. Run blocks until ctx ends; no restart needed (it only
@@ -115,6 +126,8 @@ func runAPI(ctx context.Context, d Deps) error {
 			return payload, kernel.FormatVersion(e.Version), nil
 		}),
 	})
+	ingestMod.Service.WithAudit(auditWrite)
+	ingestMod.Uploads.WithAudit(auditPool, auditWrite)
 	ingestMod.RegisterRoutes(api)
 	regMod := registry.New(registry.Deps{
 		Pool:  d.Pool,

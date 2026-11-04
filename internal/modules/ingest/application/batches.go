@@ -7,6 +7,7 @@ import (
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/ingest/domain"
+	"docarchive/internal/platform/auditlog"
 	"docarchive/internal/platform/postgres"
 	"docarchive/internal/platform/queue"
 )
@@ -25,6 +26,15 @@ type Service struct {
 	batches BatchRepository
 	docs    DocumentRepository
 	pool    postgres.Pool
+	audit   auditlog.WriteFunc
+}
+
+// WithAudit enables the ingest journal for batch creation, document patch,
+// and reprocess. Patch and reprocess write their row in the same transaction
+// as the change; batch create uses its own short transaction.
+func (s *Service) WithAudit(w auditlog.WriteFunc) *Service {
+	s.audit = w
+	return s
 }
 
 // NewService wires batch reads; NewServiceFull adds documents + pool for
@@ -53,6 +63,10 @@ func (s *Service) CreateBatch(ctx context.Context, in CreateBatchInput) (*domain
 		return nil, err
 	}
 	if err := s.batches.Create(ctx, b); err != nil {
+		return nil, err
+	}
+	if err := auditlog.Record(ctx, s.pool, s.audit, "batch.create", "batch", b.ID.String(),
+		map[string]any{"name": b.Name, "grouping": string(in.Grouping), "schema_id": in.SchemaID}); err != nil {
 		return nil, err
 	}
 	return b, nil
@@ -107,6 +121,12 @@ func (s *Service) PatchDocument(ctx context.Context, id uuid.UUID, expectedVersi
 	if err != nil {
 		return nil, err
 	}
+	if s.audit != nil {
+		if err := s.audit(ctx, tx, kernel.ActorFrom(ctx), "document.patch", "document", id.String(),
+			map[string]any{"doc_type": docType, "case_id": caseID, "expected_version": expectedVersion}); err != nil {
+			return nil, kernel.Internal("report request_id to support")
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, kernel.DependencyUnavailable("database unavailable", err)
 	}
@@ -142,7 +162,14 @@ func (s *Service) Reprocess(ctx context.Context, id uuid.UUID, fromStep string) 
 		if err := queue.Enqueue(ctx, tx, kind, map[string]string{"document_id": id.String()}, "reprocess:"+fromStep+":"+id.String()); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `SELECT id FROM jobs WHERE dedup_key = $1`, "reprocess:"+fromStep+":"+id.String()).Scan(&jobID)
+		if err := tx.QueryRow(ctx, `SELECT id FROM jobs WHERE dedup_key = $1`, "reprocess:"+fromStep+":"+id.String()).Scan(&jobID); err != nil {
+			return err
+		}
+		if s.audit != nil {
+			return s.audit(ctx, tx, kernel.ActorFrom(ctx), "document.reprocess", "document", id.String(),
+				map[string]any{"from_step": fromStep, "status": string(to), "job_id": jobID})
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

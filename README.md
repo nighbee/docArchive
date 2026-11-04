@@ -8,7 +8,7 @@ API: Go (Fiber), воркеры OCR/LLM, PostgreSQL + MinIO, очередь в P
 
 ## Что реально, а что заглушка
 
-Честный срез на текущую дату (детали — `docs/plans/2026-11-04_plan.md`):
+Честный срез на текущую дату (детали — `leftover tasks/2026-11-04_plan.md`):
 
 **Реально работает (код + тесты, без моков):**
 - Приём файлов: presigned PUT, multipart (`/files`), ZIP-архивы сканов (`/archive` — Zip-Slip/zip-bomb guards, magic-sniffing), реестр-xlsx (`/registry-import`).

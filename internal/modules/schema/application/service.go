@@ -10,6 +10,8 @@ import (
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/schema/domain"
+	"docarchive/internal/platform/auditlog"
+	"docarchive/internal/platform/postgres"
 )
 
 // SchemaRepository persists extraction schemas. Implemented in infrastructure.
@@ -37,12 +39,22 @@ type Service struct {
 	repo     SchemaRepository
 	planner  ReprocessPlanner
 	enqueuer ExtractEnqueuer
+
+	auditPool postgres.Beginner
+	audit     auditlog.WriteFunc
 }
 
 // NewService wires the schema use case. enqueuer is required for activate;
 // pass nil only in read-only test doubles that never activate.
 func NewService(repo SchemaRepository, planner ReprocessPlanner, enqueuer ExtractEnqueuer) *Service {
 	return &Service{repo: repo, planner: planner, enqueuer: enqueuer}
+}
+
+// WithAudit enables the schema journal (schema.create / schema.activate).
+func (s *Service) WithAudit(pool postgres.Beginner, w auditlog.WriteFunc) *Service {
+	s.auditPool = pool
+	s.audit = w
+	return s
 }
 
 // Create validates input and persists the next version (max+1 per name).
@@ -58,6 +70,10 @@ func (s *Service) Create(ctx context.Context, in domain.NewSchemaInput) (*domain
 	}
 	if err := s.repo.Create(ctx, schema); err != nil {
 		return nil, fmt.Errorf("schema: create version %d of %q: %w", schema.Version, schema.Name, err)
+	}
+	if err := auditlog.Record(ctx, s.auditPool, s.audit, "schema.create", "schema", schema.ID.String(),
+		map[string]any{"name": schema.Name, "version": schema.Version}); err != nil {
+		return nil, err
 	}
 	return schema, nil
 }
@@ -78,7 +94,19 @@ func (s *Service) List(ctx context.Context, limit int) ([]domain.Schema, error) 
 // Activate flips is_active (partial unique index guards concurrency) and,
 // unless mode is none, enqueues extract jobs with dedup keys that carry the
 // new schema version so reruns are never skipped as duplicates.
-func (s *Service) Activate(ctx context.Context, id uuid.UUID, mode domain.ReprocessMode) (activated *domain.Schema, jobsQueued int, err error) {
+func (s *Service) Activate(ctx context.Context, id uuid.UUID, mode domain.ReprocessMode) (*domain.Schema, int, error) {
+	activated, n, err := s.activate(ctx, id, mode)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := auditlog.Record(ctx, s.auditPool, s.audit, "schema.activate", "schema", activated.ID.String(),
+		map[string]any{"name": activated.Name, "version": activated.Version, "reprocess_mode": string(mode), "jobs_queued": n}); err != nil {
+		return nil, 0, err
+	}
+	return activated, n, nil
+}
+
+func (s *Service) activate(ctx context.Context, id uuid.UUID, mode domain.ReprocessMode) (activated *domain.Schema, jobsQueued int, err error) {
 	activated, err = s.repo.Activate(ctx, id)
 	if err != nil {
 		return nil, 0, err

@@ -16,6 +16,7 @@ import (
 
 	"docarchive/internal/kernel"
 	"docarchive/internal/modules/ingest/domain"
+	"docarchive/internal/platform/auditlog"
 	"docarchive/internal/platform/postgres"
 	"docarchive/internal/platform/queue"
 )
@@ -40,6 +41,18 @@ type UploadService struct {
 	objs      ObjectStore
 	enqueuer  func(ctx context.Context, q postgres.Querier, kind queue.Kind, payload any, dedup string) error
 	hmac      []byte
+
+	auditPool postgres.Beginner
+	audit     auditlog.WriteFunc
+}
+
+// WithAudit enables upload journaling (upload.complete, upload.multipart,
+// upload.archive, registry_import.stage). Each row is written in its own
+// transaction after the uploads it describes have committed.
+func (s *UploadService) WithAudit(pool postgres.Beginner, w auditlog.WriteFunc) *UploadService {
+	s.auditPool = pool
+	s.audit = w
+	return s
 }
 
 // UploadDeps wires the uploads use case.
@@ -225,6 +238,11 @@ func (s *UploadService) CompleteUploads(ctx context.Context, batchID uuid.UUID, 
 			return nil, err
 		}
 	}
+	if err := auditlog.Record(ctx, s.auditPool, s.audit, "upload.complete", "batch", batchID.String(),
+		map[string]any{"accepted": res.Accepted, "documents_created": res.DocumentsCreated,
+			"rejected": len(res.Rejected), "close_batch": closeBatch}); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 
@@ -359,7 +377,7 @@ func (s *UploadService) StoreZipArchive(ctx context.Context, batchID uuid.UUID, 
 			Body:        m.Body,
 			Path:        dirOf(m.Path),
 		}}
-		sub, err := s.StoreMultipart(ctx, batchID, files)
+		sub, err := s.storeMultipart(ctx, batchID, files)
 		if err != nil {
 			// StoreMultipart only errors on batch-level failures (unknown
 			// batch, storage down); per-file problems come back as rejections.
@@ -376,6 +394,11 @@ func (s *UploadService) StoreZipArchive(ctx context.Context, batchID uuid.UUID, 
 		res.MembersStored++
 		res.Accepted += sub.Accepted
 		res.DocumentsCreated += sub.DocumentsCreated
+	}
+	if err := auditlog.Record(ctx, s.auditPool, s.audit, "upload.archive", "batch", batchID.String(),
+		map[string]any{"archive": res.ArchiveName, "members_total": res.MembersTotal,
+			"members_stored": res.MembersStored, "documents_created": res.DocumentsCreated}); err != nil {
+		return nil, err
 	}
 	return res, nil
 }
@@ -463,6 +486,21 @@ func unpackZipMembers(body []byte, maxMembers int, maxTotal int64) ([]domain.Zip
 // validates type/size, uploads to MinIO raw/{batch}/{ref}/{file}, verifies by
 // re-read, creates documents + enqueues preprocess. 413/415 surface here.
 func (s *UploadService) StoreMultipart(ctx context.Context, batchID uuid.UUID, files []MultipartFile) (*domain.CompleteResult, error) {
+	res, err := s.storeMultipart(ctx, batchID, files)
+	if err != nil {
+		return nil, err
+	}
+	if err := auditlog.Record(ctx, s.auditPool, s.audit, "upload.multipart", "batch", batchID.String(),
+		map[string]any{"files": len(files), "accepted": res.Accepted,
+			"documents_created": res.DocumentsCreated, "rejected": len(res.Rejected)}); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// storeMultipart does the work of StoreMultipart without journaling, so the
+// zip path can write one archive-level row instead of one row per member.
+func (s *UploadService) storeMultipart(ctx context.Context, batchID uuid.UUID, files []MultipartFile) (*domain.CompleteResult, error) {
 	if len(files) == 0 {
 		return nil, kernel.BadRequest("no files uploaded")
 	}
@@ -611,6 +649,10 @@ func (s *UploadService) StageRegistryImport(ctx context.Context, batchID uuid.UU
 	if s.enqueuer != nil {
 		payload := map[string]string{"batch_id": batchID.String(), "import_id": importID, "object_key": key, "mapping": mappingJSON}
 		_ = s.enqueuer(ctx, s.pool, queue.KindRegistryImport, payload, "registry-import:"+importID)
+	}
+	if err := auditlog.Record(ctx, s.auditPool, s.audit, "registry_import.stage", "batch", batchID.String(),
+		map[string]any{"import_id": importID, "filename": fh.Filename}); err != nil {
+		return nil, err
 	}
 	return &RegistryImportResult{ImportID: importID, RowsTotal: 0, Status: "queued"}, nil
 }

@@ -1,6 +1,6 @@
 # Tests Implementation Plan — DocArchive AI
 
-> Status: draft for implementation
+> Status: historical draft (written before most of the code existed). Its "current state" sections are stale. Current gaps and progress live in "leftover tasks/2026-11-04_plan.md" at the repo root.
 > Source of truth: spec §4 "Test Plan & Test Cases" (strategy, levels, golden set, TC-IDs, gates),
 > plus API §3 (contract) and SAD §2 (SLOs, install profiles).
 > Repo snapshot: `test/{contract,e2e,integration,load,testdata}` dirs exist but are EMPTY (or nearly);

@@ -1,6 +1,6 @@
 # Infrastructure Implementation Plan — DocArchive AI
 
-> Status: draft for implementation
+> Status: historical draft (written before most of the code existed). Its "current state" sections are stale. Current gaps and progress live in "leftover tasks/2026-11-04_plan.md" at the repo root.
 > Source of truth: SAD §2 "Инфраструктура" (profiles, offline bundle, envs),
 > PRD non-functionals (on-prem, closed contour, backups RPO/RTO).
 > Repo snapshot: `deploy/compose/docker-compose.yml` (dev stack) + `deploy/docker/Dockerfile` (runtime/devmock)

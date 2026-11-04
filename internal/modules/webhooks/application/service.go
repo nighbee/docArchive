@@ -15,6 +15,8 @@ import (
 
 	"docarchive/internal/modules/events/hub"
 	"docarchive/internal/modules/webhooks/domain"
+	"docarchive/internal/platform/auditlog"
+	"docarchive/internal/platform/postgres"
 )
 
 // WebhookRepository persists webhook subscriptions. Implemented in infrastructure.
@@ -41,11 +43,22 @@ type HTTPDoer interface {
 type Service struct {
 	repo   WebhookRepository
 	isProd bool
+
+	auditPool postgres.Beginner
+	audit     auditlog.WriteFunc
 }
 
 // NewService wires webhook CRUD. isProd = (Env == prod) for the http rule.
 func NewService(repo WebhookRepository, isProd bool) *Service {
 	return &Service{repo: repo, isProd: isProd}
+}
+
+// WithAudit enables the webhook journal (webhook.create / webhook.delete).
+// The signing secret is never written to audit rows.
+func (s *Service) WithAudit(pool postgres.Beginner, w auditlog.WriteFunc) *Service {
+	s.auditPool = pool
+	s.audit = w
+	return s
 }
 
 // Create validates and stores a subscription (secret stored server-side only,
@@ -57,6 +70,10 @@ func (s *Service) Create(ctx context.Context, in domain.NewWebhookInput) (*domai
 	}
 	if err := s.repo.Create(ctx, w, secrets[0]); err != nil {
 		return nil, fmt.Errorf("webhooks: create: %w", err)
+	}
+	if err := auditlog.Record(ctx, s.auditPool, s.audit, "webhook.create", "webhook", w.ID.String(),
+		map[string]any{"url": w.URL, "events": w.Events}); err != nil {
+		return nil, err
 	}
 	return w, nil
 }
@@ -78,7 +95,7 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return err
 	}
-	return nil
+	return auditlog.Record(ctx, s.auditPool, s.audit, "webhook.delete", "webhook", id.String(), map[string]any{})
 }
 
 // Dispatcher fans hub events out to matching webhooks: POST JSON with

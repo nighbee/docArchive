@@ -140,6 +140,41 @@ services:
         reservations: { cpus: "0.25", memory: 256M }
         limits: { cpus: "1.0", memory: 1G }
 
+  # Scheduled backups: scripts/backup-loop.sh -> scripts/backup.sh (BACKUP_MODE=direct).
+  # Archives land in the named volume `pilot-backups` (mounted at /backups).
+  # Built from deploy/docker/backup.Dockerfile (pg_dump 16 + mc + zstd + GNU tar).
+  # Weekly --full (Sunday by default) also copies the env into the archive.
+  # Override via env in ../../.env or the shell: BACKUP_INTERVAL_HOURS, BACKUP_FULL_WEEKDAY, BACKUP_KEEP.
+  backup:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/backup.Dockerfile
+    image: docarchive-backup:${APP_VERSION:-latest}
+    environment:
+      APP_ENV: pilot
+      DATABASE_URL: ${BACKUP_DATABASE_URL:-postgres://docarchive:docarchive@postgres:5432/docarchive?sslmode=disable}
+      S3_ENDPOINT: minio:9000
+      S3_USE_SSL: "false"
+      S3_BUCKET: docarchive
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-docarchive}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-docarchive-dev-secret}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_FULL_WEEKDAY: ${BACKUP_FULL_WEEKDAY:-7}
+      BACKUP_KEEP: ${BACKUP_KEEP:-18}
+    volumes:
+      - pilot-backups:/backups
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.0
+    logging: *pilot-logging
+    deploy:
+      resources:
+        reservations: { cpus: "0.1", memory: 128M }
+        limits: { cpus: "1.0", memory: 1G }
+
   # --- Pilot additions -----------------------------------------------------
 
   proxy:
@@ -303,6 +338,7 @@ services:
 
 volumes:
   ocr-models:
+  pilot-backups:
   pilot-redis:
   prometheus-data:
   loki-data:

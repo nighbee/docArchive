@@ -1,6 +1,6 @@
 # Backend Implementation Plan — DocArchive AI
 
-> Status: draft for implementation
+> Status: historical draft (written before most of the code existed). Its "current state" sections are stale. Current gaps and progress live in "leftover tasks/2026-11-04_plan.md" at the repo root.
 > Source of truth: `docs/DocArchive_AI_full_spec.md` (PRD §1, SAD §2, API §3, Tests §4),
 > contract: `api/openapi.yaml`, schema: `migrations/00001_init.sql`
 > Repo snapshot: Go 1.26, Fiber v2, pgx v5, MinIO, goose, single binary `cmd/docarchive`

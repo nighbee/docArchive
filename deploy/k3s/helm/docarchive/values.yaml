@@ -76,10 +76,18 @@ ollama:
 postgres:
   storage: 500Gi
   sharedBuffers: 4GB
-  backup:
-    enabled: true
-    schedule: "0 2 * * *"
-    retention: 30
+
+# Плановые бэкапы (templates/jobs/backup-cronjob.yaml): pg_dump + MinIO mirror через scripts/backup.sh.
+backup:
+  enabled: false                 # true = рендерить CronJob ежедневного и еженедельного --full бэкапа
+  image: docarchive-backup       # образ из deploy/docker/backup.Dockerfile; тег = global.imageTag
+  schedule: "0 2 * * *"          # ежедневный бэкап
+  fullSchedule: "0 3 * * 0"      # еженедельный --full (воскресенье 03:00), включает env в архив
+  retention: 18                  # BACKUP_KEEP: сколько последних архивов хранить (14 ежедневных + 4 --full); 0 = не удалять
+  persistence:
+    enabled: true                # false = emptyDir: бэкапы пропадают вместе с подом
+    existingClaim: ""            # пусто = создать PVC <release>-backups
+    size: 200Gi
 
 minio:
   storage: 1Ti
