@@ -2,6 +2,14 @@
 
 Append-only. Format and rules: `README.md` in this folder.
 
+## 2026-11-05 — Queue LISTEN config wired; stale plan items closed
+- New env vars `QUEUE_LISTEN` (default true), `QUEUE_LISTEN_FALLBACK` (0 = queue default), `QUEUE_LISTEN_DSN` (direct PostgreSQL URL for PgBouncer setups): `internal/platform/config/config.go`, `internal/app/worker.go`, `.env.example`, all `deploy/envs/*.example`, README table, config test.
+- Found already done, plan ticked: new env vars present in all `deploy/envs/*.example`; `gofmt -l internal cmd test eval` prints nothing.
+- Not changed: audit atomicity (needs repositories to accept a per-call `postgres.Querier`, a cross-module refactor); web folder-upload check, axe pass and real-browser review check (need a browser run); Kazakh legal terminology review (needs a native speaker).
+- Evidence: `go build ./... && go vet ./internal/...` ok; `go test -count=1 ./internal/platform/config/ ./internal/app/` ok. Full suite not re-run.
+- Not verified: LISTEN through a real PgBouncer.
+- Commit: uncommitted.
+
 ## 2026-11-05 — README rewrite and live-journal setup
 - Rewrote the root `README.md` (full tech stack, architecture, API, quick start, status). Renamed `leftover tasks/` to `live journal/`, added this journal and the repository `CLAUDE.md`.
 - Evidence: README facts cross-checked against `go.mod`, `web/package.json`, `Taskfile.yml`, compose files, migrations.

@@ -76,6 +76,13 @@ type Worker struct {
 	LLMConcurrency int
 	PollInterval   time.Duration
 	MaxAttempts    int
+	// ListenEnabled turns on LISTEN/NOTIFY wake-ups; ListenFallback is the slow
+	// poll interval while LISTEN is healthy (0 = queue default); ListenDSN is a
+	// direct PostgreSQL URL for the LISTEN connection (needed behind PgBouncer
+	// in transaction mode; empty = reuse DATABASE_URL).
+	ListenEnabled  bool
+	ListenFallback time.Duration
+	ListenDSN      string
 }
 
 // ConcurrencyFor returns the per-kind worker concurrency: OCR_* for OCR
@@ -201,6 +208,9 @@ func Load() (Config, error) {
 			LLMConcurrency: integer("LLM_CONCURRENCY", 0),
 			PollInterval:   duration("WORKER_POLL_INTERVAL", time.Second),
 			MaxAttempts:    integer("WORKER_MAX_ATTEMPTS", 5),
+			ListenEnabled:  boolean("QUEUE_LISTEN", true),
+			ListenFallback: duration("QUEUE_LISTEN_FALLBACK", 0),
+			ListenDSN:      str("QUEUE_LISTEN_DSN", ""),
 		},
 		Review: Review{
 			ConfidenceThreshold: float("REVIEW_CONFIDENCE_THRESHOLD", 0.85),

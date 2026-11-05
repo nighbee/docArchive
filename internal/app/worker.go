@@ -25,6 +25,11 @@ func runWorker(ctx context.Context, d Deps, mode Mode) error {
 		concurrency = d.Cfg.Worker.ConcurrencyFor("llm")
 	}
 	r := queue.NewRunner(d.Pool, d.Queue, d.Log.With("mode", mode), concurrency, d.Cfg.Worker.PollInterval)
+	r.SetListen(d.Cfg.Worker.ListenEnabled)
+	r.SetListenFallback(d.Cfg.Worker.ListenFallback)
+	if d.Cfg.Worker.ListenDSN != "" {
+		r.SetListenDSN(d.Cfg.Worker.ListenDSN)
+	}
 
 	// B4: export jobs run on the LLM worker (shared pool until B3 lands its
 	// own classify/extract/link handlers).
