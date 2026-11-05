@@ -1,6 +1,6 @@
 # Frontend Implementation Plan — DocArchive AI
 
-> Status: historical draft (written before most of the code existed). Its "current state" sections are stale. Current gaps and progress live in "leftover tasks/2026-11-04_plan.md" at the repo root.
+> Status: historical draft (written before most of the code existed). Its "current state" sections are stale. Current gaps and progress live in "live journal/2026-11-04_plan.md" at the repo root.
 > Source of truth: `docs/DocArchive_AI_full_spec.md` PRD §1 (roles, MVP scope), API §3 (all JSON shapes),
 > SAD §2 (Web UI responsibilities). Backend contract: `api/openapi.yaml`.
 > Repo snapshot: `web/` is EMPTY — greenfield React + TypeScript + Vite SPA.

@@ -1,6 +1,6 @@
 # Integration Implementation Plan — DocArchive AI
 
-> Status: historical draft (written before most of the code existed). Its "current state" sections are stale. Current gaps and progress live in "leftover tasks/2026-11-04_plan.md" at the repo root.
+> Status: historical draft (written before most of the code existed). Its "current state" sections are stale. Current gaps and progress live in "live journal/2026-11-04_plan.md" at the repo root.
 > Source of truth: SAD §2 (LLM за абстракцией, OCR PaddleOCR+Tesseract, MinIO, LDAP/AD, webhooks, SSE),
 > API §3 (presigned uploads, webhooks, LDAP login, exports), PRD (on-prem, AD/LDAP желательно, СЭД вне MVP).
 > Repo snapshot: `OCR_BASE_URL` + `LLM_BASE_URL` config exists; `cmd/devmock` emulates both;
