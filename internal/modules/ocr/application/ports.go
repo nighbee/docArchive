@@ -20,6 +20,15 @@ type Recognizer interface {
 	Name() string
 }
 
+// Rasterizer is the page-render port: it turns a PDF/TIFF original into
+// real per-page PNGs (and, for PDFs, the embedded text layer of each page).
+// Implemented in infrastructure against the OCR service POST /rasterize
+// (PyMuPDF/Pillow; devmock in CI). Errors use domain.EngineError: Fatal for
+// a corrupt/encrypted original, Retriable for 5xx/timeouts.
+type Rasterizer interface {
+	Rasterize(ctx context.Context, req domain.RasterizeRequest) (domain.RasterizeResult, error)
+}
+
 // DocumentStore reads upload originals and advances pipeline status.
 type DocumentStore interface {
 	GetOriginal(ctx context.Context, docID uuid.UUID) (objectKey, contentType, filename string, err error)

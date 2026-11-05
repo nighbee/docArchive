@@ -114,10 +114,10 @@ func TestValidateForCreateEdges(t *testing.T) {
 		t.Fatalf("ldap source must be valid: %v", err)
 	}
 	cases := []struct {
-		name          string
+		name           string
 		login, display string
-		role          Role
-		source        string
+		role           Role
+		source         string
 	}{
 		{"empty login", "   ", "N", RoleOperator, "local"},
 		{"empty name", "op", "   ", RoleOperator, "local"},

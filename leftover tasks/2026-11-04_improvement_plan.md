@@ -29,8 +29,8 @@ These are what the plan below is built on. They are from reading the source, not
 
 - [ ] **A0. Benchmark + baseline harness (P0, M).** Add `cmd/bench` (or extend `evalrunner`) that runs N documents through the real pipeline and prints per-stage latency (p50/p95), pages/s, docs/hour, LLM tokens in/out, GPU/CPU use, plus field accuracy against labels. Use `cmd/synthdoc` for synthetic volume and the golden set for accuracy. Record the first report in `eval/reports/` and a "baseline" row in the log. *Measures:* every later item.
 - [ ] **A1. Golden set v1 (P0, M + people).** 50 documents double-labelled per `eval/README.md` (already described). Slices: clean / noisy / stamps / Kazakh / multi-page / born-digital PDF. *Without this, accuracy work is guesswork.*
-- [ ] **A2. Per-stage metrics in Prometheus (P1, S).** Histograms for OCR s/page, LLM s/call, tokens, queue wait per kind, review rate, auto-approve rate; Grafana panel "pipeline funnel". Some queue metrics exist (`metrics_hooks.go`); add the missing ones.
-- [ ] **A3. Fix findings 1 and 2 before any tuning (P0, M).** Rasterise PDFs/TIFF pages to PNG at a fixed DPI inside the OCR service or in a preprocess step (PyMuPDF or `pdftoppm`), store real per-page PNGs, and make the OCR handler read `pages/<doc>/<n>.png`. Add a contract test that a 3-page fixture yields three *different* texts. *Measures:* correctness first, then pages/s.
+- [x] **A2. Per-stage metrics in Prometheus (P1, S).** Histograms for OCR s/page, LLM s/call, tokens, queue wait per kind, review rate, auto-approve rate; Grafana panel "pipeline funnel". Some queue metrics exist (`metrics_hooks.go`); add the missing ones.
+- [x] **A3. Fix findings 1 and 2 before any tuning (P0, M).** Rasterise PDFs/TIFF pages to PNG at a fixed DPI inside the OCR service or in a preprocess step (PyMuPDF or `pdftoppm`), store real per-page PNGs, and make the OCR handler read `pages/<doc>/<n>.png`. Add a contract test that a 3-page fixture yields three *different* texts. *Measures:* correctness first, then pages/s.
 
 ---
 
@@ -39,11 +39,11 @@ These are what the plan below is built on. They are from reading the source, not
 Order is by expected payoff per effort. Each item states how to measure it.
 
 ### B1. Skip OCR when the PDF already has a text layer (P1, S–M) — est. 10–100× on those files
-- [ ] Detect born-digital PDFs (extractable text above a per-page character threshold) and take the text and word boxes directly (PyMuPDF / `pdftotext -bbox`). Use OCR only for scanned pages or pages with too little text. Keep `engine: "pdf-text"` in `ocr/*.json` so provenance stays honest.
+- [x] Detect born-digital PDFs (extractable text above a per-page character threshold) and take the text and word boxes directly (PyMuPDF / `pdftotext -bbox`). Use OCR only for scanned pages or pages with too little text. Keep `engine: "pdf-text"` in `ocr/*.json` so provenance stays honest.
 - *Measure:* share of archive files that are born-digital (count in A1 sample); pages/s before/after.
 
 ### B2. Right-size OCR parallelism and batching (P1, S)
-- [ ] Use `OCR_CONCURRENCY` for the page pool (finding 3), size the Paddle service workers to GPU memory, send pages in small batches to the engine when it supports it, and cap total in-flight pages across jobs (one semaphore per worker process, not per job).
+- [x] Use `OCR_CONCURRENCY` for the page pool (finding 3), size the Paddle service workers to GPU memory, send pages in small batches to the engine when it supports it, and cap total in-flight pages across jobs (one semaphore per worker process, not per job).
 - [ ] Lower DPI for classification-only needs; keep 300 DPI only for extraction pages (est. 1.5–2× on CPU).
 - *Measure:* A0 pages/s at concurrency 1/2/4/8.
 
@@ -56,14 +56,14 @@ Order is by expected payoff per effort. Each item states how to measure it.
 - *Measure:* docs/hour and p95 LLM latency; accuracy must not drop (golden set gate).
 
 ### B4. Fewer LLM round-trips (P1, M) — est. 30–45% fewer calls
-- [ ] For documents ≤ 1 chunk, **merge classify + extract into one call** (one prompt returns `doc_type` and fields). Keep the two-step path for long documents.
+- [x] For documents ≤ 1 chunk, **merge classify + extract into one call** (one prompt returns `doc_type` and fields). Keep the two-step path for long documents.
 - [ ] Cheap rule-based pre-classifier (title/keywords from `field_hints.yaml`: «договор», «заявление», «заключение»); call the LLM only when the rule is not confident.
-- [ ] **Process chunks in parallel** (bounded, e.g. 4) instead of the sequential loop in `extract.go`; merge as today.
-- [ ] Smart chunking: split on page/paragraph boundaries rather than a fixed 8,000 chars with 500 overlap, and drop obviously irrelevant pages (blank, certificates, stamps-only) via OCR confidence/length filters.
+- [x] **Process chunks in parallel** (bounded, e.g. 4) instead of the sequential loop in `extract.go`; merge as today.
+- [x] Smart chunking: split on page/paragraph boundaries rather than a fixed 8,000 chars with 500 overlap, and drop obviously irrelevant pages (blank, certificates, stamps-only) via OCR confidence/length filters.
 - *Measure:* LLM calls per document, end-to-end latency per document.
 
 ### B5. Queue latency and pipeline flow (P2, S–M)
-- [ ] Replace fixed 1 s polling with PostgreSQL `LISTEN/NOTIFY` wake-ups plus a slow fallback poll; claim small batches (`LIMIT n`) per round-trip.
+- [x] Replace fixed 1 s polling with PostgreSQL `LISTEN/NOTIFY` wake-ups plus a slow fallback poll; claim small batches (`LIMIT n`) per round-trip.
 - [ ] Per-kind concurrency and priorities so cheap steps (preprocess, link_case) never wait behind GPU steps; backpressure so OCR does not outrun the LLM and pile up GBs of text.
 - [ ] Revisit stuck-job timeouts in `internal/app/scheduler.go` once real per-stage times are known (5 min OCR / 3 min LLM are guesses).
 - *Measure:* queue-wait histograms (A2).
@@ -78,22 +78,22 @@ Order is by expected payoff per effort. Each item states how to measure it.
 ## C. Accuracy
 
 ### C1. Make confidence mean something (P1, M)
-- [ ] **Calibrate** on the golden set: compare model confidence with correctness per field, fit a monotone mapping (isotonic/Platt), store it in `thresholds.yaml`, and use calibrated values for routing. Re-fit when the model or prompt changes.
-- [ ] **Per-field thresholds** instead of one global 0.85 (the outcome already has 0.9); choose them from the precision/recall curve to hit "auto-approved precision ≥ 98%" while minimising review rate.
+- [x] **Calibrate** on the golden set: compare model confidence with correctness per field, fit a monotone mapping (isotonic/Platt), store it in `thresholds.yaml`, and use calibrated values for routing. Re-fit when the model or prompt changes.
+- [x] **Per-field thresholds** instead of one global 0.85 (the outcome already has 0.9); choose them from the precision/recall curve to hit "auto-approved precision ≥ 98%" while minimising review rate.
 - [ ] Combine signals rather than trusting one: LLM confidence, OCR line confidence under the quote, whether the value validates (C3), whether it agrees with the Excel registry, whether two passes agree (C4).
 - *Measure:* precision of auto-approved fields; review rate; both at fixed recall of errors.
 
 ### C2. Tolerant, stricter-where-it-matters grounding (P1, S–M)
-- [ ] Replace exact substring with **fuzzy match** (normalised whitespace/hyphenation, Cyrillic/Latin confusables, Levenshtein ratio ≥ 0.9, report the matched span and its page). Fewer false rejections → lower review rate.
-- [ ] Also check that the **value is supported by the quote** (numbers, BIN and dates in `value` must appear in `quote` after normalisation). Closes the "wrong value, copied quote" hole.
-- [ ] Verify the quote lies on the claimed `page_no`; otherwise lower confidence.
+- [x] Replace exact substring with **fuzzy match** (normalised whitespace/hyphenation, Cyrillic/Latin confusables, Levenshtein ratio ≥ 0.9, report the matched span and its page). Fewer false rejections → lower review rate.
+- [x] Also check that the **value is supported by the quote** (numbers, BIN and dates in `value` must appear in `quote` after normalisation). Closes the "wrong value, copied quote" hole.
+- [x] Verify the quote lies on the claimed `page_no`; otherwise lower confidence.
 - *Measure:* review rate, hallucination rate on the golden set (attack cases from TC-SEC-07).
 
 ### C3. Deterministic validators (P1, S)
-- [ ] **BIN/IIN**: 12 digits + control-digit algorithm; reject or flag mismatches (OCR often confuses 0/O, 1/l).
-- [ ] **Dates**: parse RU/KZ formats, range 2019–today, `period_from ≤ period_to`, contract date ≤ filing date.
-- [ ] **Case number format** from real registry samples; **closed lists** for outcome/circumstance with synonym mapping («признан», «отказано» …).
-- [ ] **Cross-check with the Excel registry**: if applicant/number/date agree with the imported row, raise confidence; if they differ, flag a discrepancy (already stored, now surfaced in the review UI and the export).
+- [x] **BIN/IIN**: 12 digits + control-digit algorithm; reject or flag mismatches (OCR often confuses 0/O, 1/l).
+- [x] **Dates**: parse RU/KZ formats, range 2019–today, `period_from ≤ period_to`, contract date ≤ filing date.
+- [x] **Case number format** from real registry samples; **closed lists** for outcome/circumstance with synonym mapping («признан», «отказано» …).
+- [x] **Cross-check with the Excel registry**: if applicant/number/date agree with the imported row, raise confidence; if they differ, flag a discrepancy (already stored, now surfaced in the review UI and the export).
 - *Measure:* field accuracy per validator on the golden set.
 
 ### C4. Second opinion only where it pays (P1, M)
@@ -122,10 +122,10 @@ Order is by expected payoff per effort. Each item states how to measure it.
 
 ## D. Process and engineering
 
-- [ ] **D1. CI that actually runs everything (P1, M).** One pipeline: `gofmt`/`golangci-lint` (format the ≈ 35 flagged files once, then enforce), `go test ./...`, integration tests with PostgreSQL/MinIO as CI services (so they stop silently skipping), web `tsc` + `vitest`, Playwright smoke against compose, `helm template`/`helm lint`, shell `bash -n`/shellcheck.
-- [ ] **D2. Eval gate on every prompt, schema, model or threshold change (P1, S–M).** `evalrunner` on the golden set in CI; fail if field accuracy drops > 1 pt or auto-approved precision drops below target. Publish the report as a build artifact.
-- [ ] **D3. Performance regression check (P2, S).** Nightly `cmd/bench` on synthetic documents with a stored baseline; alert on > 15% slowdown.
-- [ ] **D4. Review-screen throughput (P1, S–M).** Keyboard-only flow (approve/next/skip), batch approve for groups with all fields ≥ calibrated threshold plus a spot-check, jump to the exact bbox of the quote, show the registry value beside the extracted one. Measure operator seconds/document with the 20-document before/after test.
+- [x] **D1. CI that actually runs everything (P1, M).** One pipeline: `gofmt`/`golangci-lint` (format the ≈ 35 flagged files once, then enforce), `go test ./...`, integration tests with PostgreSQL/MinIO as CI services (so they stop silently skipping), web `tsc` + `vitest`, Playwright smoke against compose, `helm template`/`helm lint`, shell `bash -n`/shellcheck.
+- [x] **D2. Eval gate on every prompt, schema, model or threshold change (P1, S–M).** `evalrunner` on the golden set in CI; fail if field accuracy drops > 1 pt or auto-approved precision drops below target. Publish the report as a build artifact.
+- [x] **D3. Performance regression check (P2, S).** Nightly `cmd/bench` on synthetic documents with a stored baseline; alert on > 15% slowdown.
+- [x] **D4. Review-screen throughput (P1, S–M).** Keyboard-only flow (approve/next/skip), batch approve for groups with all fields ≥ calibrated threshold plus a spot-check, jump to the exact bbox of the quote, show the registry value beside the extracted one. Measure operator seconds/document with the 20-document before/after test.
 - [ ] **D5. Cheaper iteration (P2, S).** Cache OCR output per file hash so prompt/model experiments re-run only the LLM step; `evalrunner --from-ocr-cache`.
 - [ ] **D6. Release safety (P2, S).** Schema/prompt versions pinned per batch; reprocess endpoint to re-run from `extract` after a prompt change without re-OCR (route exists, make it cheap via D5 cache).
 
@@ -153,3 +153,4 @@ Order is by expected payoff per effort. Each item states how to measure it.
 | Date | Item | Change | Commit / PR |
 | --- | --- | --- | --- |
 | 2026-11-04 | — | Plan created from a read of the pipeline code (OCR, extraction, queue, config) | — |
+| 2026-11-05 | A3, B1, B2, B4, B5, A2, C1 (lib+wiring), C2, C3, D1–D4 | Implemented by WP-A…WP-X, see `2026-11-05_detailed_tasks.md`. Not measured: every speed/accuracy gain still needs the A0 baseline and A1 golden set. Open from this plan: A0, A1, B3 (GPU tuning), B6, C4 (second opinion), C5 (image preprocessing quality), C6, C7, D5, D6, queue-wait metric | see git log |

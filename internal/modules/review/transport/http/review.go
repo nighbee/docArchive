@@ -36,15 +36,15 @@ func (h *Handler) Register(r fiber.Router) {
 }
 
 type reviewTaskResponse struct {
-	ID              uuid.UUID  `json:"id"`
-	DocumentID      uuid.UUID  `json:"document_id"`
-	ExtractionID    uuid.UUID  `json:"extraction_id"`
-	Reasons         []string   `json:"reasons"`
-	Status          string     `json:"status"`
-	AssigneeID      *uuid.UUID `json:"assignee_id"`
-	LeaseExpiresAt  *time.Time `json:"lease_expires_at"`
-	OverallConf     *float64   `json:"overall_confidence"`
-	CreatedAt       time.Time  `json:"created_at"`
+	ID             uuid.UUID  `json:"id"`
+	DocumentID     uuid.UUID  `json:"document_id"`
+	ExtractionID   uuid.UUID  `json:"extraction_id"`
+	Reasons        []string   `json:"reasons"`
+	Status         string     `json:"status"`
+	AssigneeID     *uuid.UUID `json:"assignee_id"`
+	LeaseExpiresAt *time.Time `json:"lease_expires_at"`
+	OverallConf    *float64   `json:"overall_confidence"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 func toTask(t reviewdomain.Task) reviewTaskResponse {
@@ -184,9 +184,9 @@ func (h *Handler) release(c *fiber.Ctx) error {
 }
 
 type correctRequest struct {
-	Fields  map[string]struct {
-		Value   any      `json:"value"`
-		Source  *struct {
+	Fields map[string]struct {
+		Value  any `json:"value"`
+		Source *struct {
 			PageNo  *int     `json:"page_no"`
 			LineIDs []string `json:"line_ids"`
 		} `json:"source"`

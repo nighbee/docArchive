@@ -1,52 +1,71 @@
 // Package application tests the extract pure helpers not covered in
-// extract_test.go: checkFieldValue directly, containsOverall, validateChunk
+// extract_test.go: validateValue directly, containsOverall, validateChunk
 // grounding/clamp edges, buildExtractUser hint ordering, routeDecision
 // sorting/overall math and chunkText edge cases. Handle (LLM/DB) is skipped.
 package application
 
 import (
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"docarchive/internal/modules/extraction/domain"
 )
 
-// --- checkFieldValue (direct) ---
+// --- validateValue (direct; replaces the old checkFieldValue) ---
 
-func TestCheckFieldValue(t *testing.T) {
-	schema := testSchema()
+// testClock pins "now" for date plausibility checks.
+func testClock() time.Time { return time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC) }
+
+// validBIN / validBIN2 pass the RK control-digit check (domain.BINChecksumOK);
+// 123456789012 used by older fixtures does not.
+const (
+	validBIN  = "123456789013"
+	validBIN2 = "987654321010"
+)
+
+func TestValidateValue(t *testing.T) {
 	tests := []struct {
-		name   string
-		field  string
-		value  any
-		wantOK bool // true = "" (no violation)
+		name      string
+		field     string
+		value     any
+		wantCanon any
+		wantCodes []string
 	}{
-		{name: "valid BIN passes", field: "applicant_bin", value: "123456789012", wantOK: true},
-		{name: "short BIN flagged", field: "applicant_bin", value: "123", wantOK: false},
-		{name: "non-string BIN flagged", field: "applicant_bin", value: 123456789012, wantOK: false},
-		{name: "nil BIN flagged", field: "bin", value: nil, wantOK: false},
-		{name: "BIN substring in name", field: "counterparty_bin_code", value: "nope", wantOK: false},
-		{name: "BIN match case-insensitive", field: "Applicant_BIN", value: "123456789012", wantOK: true},
-		{name: "valid outcome passes", field: "outcome", value: "recognized", wantOK: true},
-		{name: "outcome rejected passes", field: "outcome", value: "rejected", wantOK: true},
-		{name: "bad outcome flagged", field: "outcome", value: "maybe", wantOK: false},
-		{name: "uppercase outcome flagged", field: "outcome", value: "RECOGNIZED", wantOK: false},
-		{name: "non-string outcome flagged", field: "decision_outcome", value: 7, wantOK: false},
-		{name: "valid ISO date passes", field: "contract_date", value: "2026-01-15", wantOK: true},
-		{name: "dotted date flagged", field: "contract_date", value: "15.01.2026", wantOK: false},
-		{name: "date substring in name", field: "filing_date", value: "tomorrow", wantOK: false},
-		{name: "non-string date flagged", field: "filed_date", value: 20260115, wantOK: false},
-		{name: "unrelated field always passes", field: "notes", value: "anything", wantOK: true},
-		{name: "unrelated nil passes", field: "notes", value: nil, wantOK: true},
+		{name: "valid BIN passes", field: "applicant_bin", value: validBIN, wantCanon: validBIN},
+		{name: "BIN with spaces normalised", field: "applicant_bin", value: "1234 5678 9013", wantCanon: validBIN},
+		{name: "checksum-failing BIN flagged", field: "applicant_bin", value: "123456789012", wantCanon: "123456789012", wantCodes: []string{"invalid_bin"}},
+		{name: "short BIN flagged", field: "applicant_bin", value: "123", wantCanon: "123", wantCodes: []string{"invalid_bin"}},
+		{name: "numeric BIN canonicalised", field: "applicant_bin", value: float64(123456789013), wantCanon: validBIN},
+		{name: "BIN match case-insensitive", field: "Applicant_BIN", value: validBIN, wantCanon: validBIN},
+		{name: "nested BIN validated", field: "applicant", value: map[string]any{"name": "ТОО", "bin": "123456789012"},
+			wantCanon: map[string]any{"name": "ТОО", "bin": "123456789012"}, wantCodes: []string{"invalid_bin"}},
+		{name: "nested BIN canonical", field: "applicant", value: map[string]any{"name": "ТОО", "bin": "1234-5678-9013"},
+			wantCanon: map[string]any{"name": "ТОО", "bin": validBIN}},
+		{name: "nested null BIN is absent", field: "counterparty", value: map[string]any{"name": "АО", "bin": nil},
+			wantCanon: map[string]any{"name": "АО", "bin": nil}},
+		{name: "valid outcome passes", field: "outcome", value: "recognized", wantCanon: "recognized"},
+		{name: "uppercase outcome canonical", field: "outcome", value: "RECOGNIZED", wantCanon: "recognized"},
+		{name: "russian outcome canonical", field: "outcome", value: "отказано", wantCanon: "rejected"},
+		{name: "bad outcome flagged", field: "outcome", value: "maybe", wantCanon: "maybe", wantCodes: []string{"invalid_outcome"}},
+		{name: "valid ISO date passes", field: "contract_date", value: "2026-01-15", wantCanon: "2026-01-15"},
+		{name: "dotted date canonical ISO", field: "contract_date", value: "15.01.2026", wantCanon: "2026-01-15"},
+		{name: "future date out of range", field: "contract_date", value: "2030-01-01", wantCanon: "2030-01-01", wantCodes: []string{"date_out_of_range"}},
+		{name: "garbage date flagged", field: "filing_date", value: "tomorrow", wantCanon: "tomorrow", wantCodes: []string{"invalid_date"}},
+		{name: "case number canonical", field: "case_number", value: "1245/21", wantCanon: "1245/21"},
+		{name: "case number malformed", field: "case_number", value: "дело 12", wantCanon: "дело 12", wantCodes: []string{"invalid_case_number"}},
+		{name: "unrelated field passes", field: "notes", value: "anything", wantCanon: "anything"},
+		{name: "unrelated object passes", field: "meta", value: map[string]any{"x": "y"}, wantCanon: map[string]any{"x": "y"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := checkFieldValue(tt.field, tt.value, schema)
-			if tt.wantOK && got != "" {
-				t.Fatalf("checkFieldValue(%q, %v) = %q, want no violation", tt.field, tt.value, got)
+			canon, codes := validateValue(testClock, tt.field, tt.value)
+			if !reflect.DeepEqual(canon, tt.wantCanon) {
+				t.Fatalf("canonical = %#v, want %#v", canon, tt.wantCanon)
 			}
-			if !tt.wantOK && got != domain.StatusLowConf {
-				t.Fatalf("checkFieldValue(%q, %v) = %q, want %q", tt.field, tt.value, got, domain.StatusLowConf)
+			if len(codes) != len(tt.wantCodes) || (len(codes) > 0 && !reflect.DeepEqual(codes, tt.wantCodes)) {
+				t.Fatalf("codes = %v, want %v", codes, tt.wantCodes)
 			}
 		})
 	}
@@ -120,14 +139,23 @@ func TestValidateChunkClampsConfidence(t *testing.T) {
 	}
 }
 
-func TestValidateChunkNonStringBINFlagged(t *testing.T) {
-	full := "БИН 123456789012 в тексте"
+func TestValidateChunkNumericBINCanonicalised(t *testing.T) {
+	// A JSON number BIN is canonicalised to the 12-digit string (WP-X); a
+	// checksum-failing one is still flagged.
+	full := "БИН 123456789013 в тексте"
 	schema := testSchema()
 	got := validateChunk(
+		`{"applicant_bin":{"value":123456789013,"confidence":0.9,"page_no":1,"quote":"БИН 123456789013"}}`,
+		full, schema)
+	if f := got["applicant_bin"]; f.Status != domain.StatusExtracted || f.Confidence != 0.9 || f.Value != validBIN {
+		t.Fatalf("numeric valid BIN must canonicalise: %+v", f)
+	}
+	full = "БИН 123456789012 в тексте"
+	got = validateChunk(
 		`{"applicant_bin":{"value":123456789012,"confidence":0.9,"page_no":1,"quote":"БИН 123456789012"}}`,
 		full, schema)
 	if f := got["applicant_bin"]; f.Status != domain.StatusLowConf || f.Confidence != 0 {
-		t.Fatalf("numeric BIN must be low_confidence/0: %+v", f)
+		t.Fatalf("checksum-failing BIN must be low_confidence/0: %+v", f)
 	}
 }
 

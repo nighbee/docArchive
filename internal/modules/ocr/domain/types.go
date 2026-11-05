@@ -30,7 +30,7 @@ type PageResult struct {
 	Lines      []Line
 	Confidence float64 // mean over lines; 1.0 for a blank page
 	Lang       string  // "rus" | "kaz" (engine label, heuristic fallback)
-	Engine     string  // "devmock" | "paddle" | "tesseract"
+	Engine     string  // "devmock" | "paddle" | "tesseract*" | "pdf-text"
 }
 
 // MeanConfidence averages line confidences. A blank page keeps Confidence.
@@ -45,11 +45,15 @@ func (p PageResult) MeanConfidence() float64 {
 	return sum / float64(len(p.Lines))
 }
 
-// RecognizeRequest is the engine input.
+// RecognizeRequest is the engine input for ONE page. ImageBytes is always a
+// single-page raster image (the per-page PNG written by preprocess, or the
+// original upload when it is itself a single PNG/JPEG); it is never a
+// multi-page original. PageNo is informational (1-based) for engines/logs.
 type RecognizeRequest struct {
 	ImageBytes []byte
 	LangHint   string
 	DPI        int
+	PageNo     int
 }
 
 // EngineError is a structured OCR failure. Component is always "ocr";
@@ -106,10 +110,13 @@ func IsFatal(err error) bool {
 	return false
 }
 
-// DetectPageCount returns the page count for an uploaded original.
-// MVP honesty (no poppler in CI): images count as 1 page (validated via
-// stdlib decode), PDFs count /Type /Page entries, TIFF is trusted as 1 page
-// (stdlib cannot decode it). Corrupt input yields ErrUnreadableFile.
+// DetectPageCount returns a cheap, local page count for an uploaded original.
+// Images count as 1 page (validated via stdlib decode), PDFs count /Type /Page
+// entries, TIFF is trusted as 1 page (stdlib cannot decode it). Corrupt input
+// yields ErrUnreadableFile. The authoritative count for PDF/TIFF comes from
+// the OCR service's /rasterize call (PDFs with compressed object streams hide
+// their /Type /Page markers); this function is only the pre-check and the
+// legacy (no page manifest) path.
 func DetectPageCount(contentType string, data []byte) (int, error) {
 	switch contentType {
 	case "image/jpeg", "image/png":
@@ -146,117 +153,6 @@ func countPDFPages(data []byte) (int, error) {
 
 // kazakhRunes marks Kazakh-specific letters absent from Russian.
 const kazakhRunes = "қғңөұүіәһ"
-
-// SplitPages slices an original into per-page byte blobs for page-scoped OCR
-// input and stable pages/{doc}/{n} keys. No external renderer (distroless):
-//   - image/jpeg/png: single page, raw bytes.
-//   - image/tiff: split on IFD magic (II*\0 / MM\0*) when present, else 1 page.
-//   - application/pdf: split the content stream on "/Type /Page" object
-//     markers; each blob is the raw range for that page (the OCR service
-//     renders internally). Falls back to whole-file blob when markers are few.
-// Blobs never overlap; len(blobs) <= pageCount (caller pads with raw).
-func SplitPages(contentType string, data []byte, pageCount int) [][]byte {
-	if pageCount <= 1 || len(data) == 0 {
-		return [][]byte{data}
-	}
-	switch contentType {
-	case "application/pdf":
-		return splitPDF(data, pageCount)
-	case "image/tiff":
-		return splitTIFF(data, pageCount)
-	default:
-		out := make([][]byte, 0, pageCount)
-		for i := 0; i < pageCount; i++ {
-			out = append(out, data)
-		}
-		return out
-	}
-}
-
-func splitPDF(data []byte, pageCount int) [][]byte {
-	markers := findAll(data, []byte("/Type/Page"))
-	if len(markers) < 2 {
-		markers = findAll(data, []byte("/Type /Page"))
-	}
-	if len(markers) < pageCount {
-		out := make([][]byte, 0, pageCount)
-		for i := 0; i < pageCount; i++ {
-			out = append(out, data)
-		}
-		return out
-	}
-	// First pageCount-1 blobs end at the next marker; last blob runs to EOF.
-	out := make([][]byte, 0, pageCount)
-	start := 0
-	for i := 0; i < pageCount-1 && i < len(markers); i++ {
-		end := markers[i+1]
-		if end > start {
-			out = append(out, data[start:end])
-			start = end
-		}
-	}
-	out = append(out, data[start:])
-	for len(out) < pageCount {
-		out = append(out, data)
-	}
-	return out[:pageCount]
-}
-
-func splitTIFF(data []byte, pageCount int) [][]byte {
-	marks := [][]byte{{'I', 'I', 42, 0}, {'M', 'M', 0, 42}}
-	var cuts []int
-	for _, m := range marks {
-		for _, at := range findAll(data, m) {
-			if at != 0 { // offset 0 is the file header, not a new frame
-				cuts = append(cuts, at)
-			}
-		}
-	}
-	if len(cuts)+1 < pageCount {
-		out := make([][]byte, 0, pageCount)
-		for i := 0; i < pageCount; i++ {
-			out = append(out, data)
-		}
-		return out
-	}
-	// Sort cuts (insertion sort; tiny n) and slice.
-	for i := 1; i < len(cuts); i++ {
-		for j := i; j > 0 && cuts[j] < cuts[j-1]; j-- {
-			cuts[j], cuts[j-1] = cuts[j-1], cuts[j]
-		}
-	}
-	out := [][]byte{}
-	start := 0
-	for i := 0; i < pageCount-1 && i < len(cuts); i++ {
-		out = append(out, data[start:cuts[i]])
-		start = cuts[i]
-	}
-	out = append(out, data[start:])
-	for len(out) < pageCount {
-		out = append(out, data)
-	}
-	return out[:pageCount]
-}
-
-func findAll(data, sep []byte) []int {
-	var out []int
-	for i := 0; ; {
-		j := bytes.Index(data[i:], sep)
-		if j < 0 {
-			return out
-		}
-		// Skip "/Type/Pages" parent nodes: require the byte after "/Type/Page"
-		// to NOT continue as "s" (parent) — check both spellings' tail.
-		abs := i + j
-		after := abs + len(sep)
-		if after < len(data) && data[after] == 's' {
-			i = abs + 1
-			continue
-		}
-		out = append(out, abs)
-		i = abs + 1
-	}
-}
 
 // DetectLang returns "kaz" when Kazakh-specific letters are present,
 // "rus" otherwise. The engine label wins when non-empty; this is the fallback.

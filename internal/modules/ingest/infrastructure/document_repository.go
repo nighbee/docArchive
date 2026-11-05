@@ -217,7 +217,7 @@ func (r *DocumentRepository) GetPage(ctx context.Context, documentID uuid.UUID, 
 		var lines []struct {
 			ID         string  `json:"id"`
 			Text       string  `json:"text"`
-			BBox       [4]int `json:"bbox"`
+			BBox       [4]int  `json:"bbox"`
 			Confidence float64 `json:"confidence"`
 		}
 		if err := json.Unmarshal(linesRaw, &lines); err == nil {

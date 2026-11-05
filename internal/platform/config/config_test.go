@@ -270,3 +270,28 @@ func TestWorkerConcurrencyFor(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_ExtractWPXSettings(t *testing.T) {
+	clearEnv(t)
+	for _, k := range []string{"EXTRACT_CALIBRATION_FILE", "EXTRACT_REGISTRY_CROSSCHECK", "EXTRACT_REGISTRY_BONUS"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("DATABASE_URL", "postgres://x")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Extract.CalibrationFile != "" || !cfg.Extract.RegistryCrossCheck || cfg.Extract.RegistryBonus != 0.05 {
+		t.Fatalf("defaults wrong: %+v", cfg.Extract)
+	}
+	t.Setenv("EXTRACT_CALIBRATION_FILE", "configs/thresholds.yaml")
+	t.Setenv("EXTRACT_REGISTRY_CROSSCHECK", "false")
+	t.Setenv("EXTRACT_REGISTRY_BONUS", "0.1")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Extract.CalibrationFile != "configs/thresholds.yaml" || cfg.Extract.RegistryCrossCheck || cfg.Extract.RegistryBonus != 0.1 {
+		t.Fatalf("overrides not applied: %+v", cfg.Extract)
+	}
+}

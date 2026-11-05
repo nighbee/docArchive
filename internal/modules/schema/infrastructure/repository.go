@@ -19,9 +19,9 @@ import (
 )
 
 var (
-	_ application.SchemaRepository  = (*SchemaRepository)(nil)
-	_ application.ReprocessPlanner  = (*SchemaRepository)(nil)
-	_ application.ExtractEnqueuer   = (*ExtractEnqueuer)(nil)
+	_ application.SchemaRepository = (*SchemaRepository)(nil)
+	_ application.ReprocessPlanner = (*SchemaRepository)(nil)
+	_ application.ExtractEnqueuer  = (*ExtractEnqueuer)(nil)
 )
 
 // SchemaRepository is the pgx adapter. Schemas are immutable: only Create

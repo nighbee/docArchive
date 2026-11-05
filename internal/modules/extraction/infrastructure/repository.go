@@ -17,6 +17,7 @@ import (
 
 var _ application.DocumentReader = (*Repository)(nil)
 var _ application.ExtractionStore = (*Repository)(nil)
+var _ application.PageTextReader = (*Repository)(nil)
 
 // Repository is the extraction Postgres adapter: schema reads, OCR text,
 // doc_type persistence, extraction upserts, review tasks.
@@ -30,6 +31,24 @@ func NewRepository(db postgres.Querier) *Repository { return &Repository{db: db}
 // OCRText returns concatenated page text (limitPages 0 = all).
 func (r *Repository) OCRText(ctx context.Context, docID uuid.UUID) (string, error) {
 	return ocrText(ctx, r.db, docID, 0)
+}
+
+// OCRPages returns per-page OCR text in page order (application.PageTextReader).
+func (r *Repository) OCRPages(ctx context.Context, docID uuid.UUID) ([]domain.PageText, error) {
+	rows, err := r.db.Query(ctx, `SELECT page_no, coalesce(ocr_text,'') FROM pages WHERE document_id = $1 ORDER BY page_no`, docID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var pages []domain.PageText
+	for rows.Next() {
+		var p domain.PageText
+		if err := rows.Scan(&p.PageNo, &p.Text); err != nil {
+			return nil, err
+		}
+		pages = append(pages, p)
+	}
+	return pages, rows.Err()
 }
 
 // ActiveSchema returns the active extraction schema.

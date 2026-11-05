@@ -28,8 +28,8 @@ type devMockLine struct {
 }
 
 type devMockResponse struct {
-	Lang       string       `json:"lang"`
-	Confidence float64      `json:"confidence"`
+	Lang       string        `json:"lang"`
+	Confidence float64       `json:"confidence"`
 	Lines      []devMockLine `json:"lines"`
 }
 

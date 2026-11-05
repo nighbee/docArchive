@@ -22,6 +22,7 @@ type Config struct {
 	LLM      LLM
 	Worker   Worker
 	Review   Review
+	Extract  Extract
 	Auth     Auth
 	LDAP     LDAP
 	Upload   Upload
@@ -101,6 +102,25 @@ type Review struct {
 	ConfidenceThreshold float64
 }
 
+// Extract tunes the LLM extraction stage (improvement plan B4, C2).
+type Extract struct {
+	// ChunkConcurrency bounds parallel chunk LLM calls per document.
+	ChunkConcurrency int
+	// MergeClassify enables one combined classify+extract LLM call for
+	// documents that fit one chunk (off until the golden set confirms it).
+	MergeClassify bool
+	// GroundingMinRatio is the fuzzy quote-grounding similarity in (0, 1].
+	GroundingMinRatio float64
+	// CalibrationFile is a thresholds.yaml whose `calibration:` section
+	// (cmd/calibrate) drives calibrated routing; empty disables it.
+	CalibrationFile string
+	// RegistryCrossCheck compares extracted values with the registry case
+	// row (bonus on agreement, registry_mismatch reason on disagreement).
+	RegistryCrossCheck bool
+	// RegistryBonus is the confidence added to agreeing fields (0, 1].
+	RegistryBonus float64
+}
+
 // Auth holds JWT + refresh session settings (B1 identity).
 type Auth struct {
 	PrivateKeyPath string
@@ -123,10 +143,10 @@ type LDAP struct {
 
 // Upload holds multipart/presigned upload caps.
 type Upload struct {
-	MaxFileBytes     int64
-	MaxFilesPerReq   int
-	AllowedTypes     []string
-	MaxBodyBytes     int
+	MaxFileBytes   int64
+	MaxFilesPerReq int
+	AllowedTypes   []string
+	MaxBodyBytes   int
 }
 
 // Redis holds optional multi-replica fan-out state.
@@ -184,6 +204,14 @@ func Load() (Config, error) {
 		},
 		Review: Review{
 			ConfidenceThreshold: float("REVIEW_CONFIDENCE_THRESHOLD", 0.85),
+		},
+		Extract: Extract{
+			ChunkConcurrency:   integer("EXTRACT_CHUNK_CONCURRENCY", 4),
+			MergeClassify:      boolean("EXTRACT_MERGE_CLASSIFY", false),
+			GroundingMinRatio:  float("EXTRACT_GROUNDING_MIN_RATIO", 0.9),
+			CalibrationFile:    str("EXTRACT_CALIBRATION_FILE", ""),
+			RegistryCrossCheck: boolean("EXTRACT_REGISTRY_CROSSCHECK", true),
+			RegistryBonus:      float("EXTRACT_REGISTRY_BONUS", 0.05),
 		},
 		Auth: Auth{
 			PrivateKeyPath: str("JWT_PRIVATE_KEY_PATH", ""),

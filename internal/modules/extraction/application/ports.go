@@ -20,9 +20,12 @@ type LLMClient interface {
 }
 
 // ChatRequest is one structured-output call. JSONSchema, when non-nil, is
-// the extraction JSON schema: servers that support schema-guided decoding
-// (vLLM guided_json) constrain the output to it; json_object remains the
-// fallback. Validation runs either way (validateChunk).
+// the schema of the REPLY (not the raw extraction schema): extract calls send
+// the per-field wrapper schema built by extractResponseSchema, merged
+// classify+extract calls the envelope from mergedResponseSchema. Servers that
+// support schema-guided decoding (vLLM guided_json) constrain the output to
+// it; json_object remains the fallback. Validation runs either way
+// (validateChunk).
 type ChatRequest struct {
 	System     string
 	User       string
@@ -40,15 +43,24 @@ type DocumentReader interface {
 	SchemaByID(ctx context.Context, id uuid.UUID) (Schema, error)
 }
 
+// PageTextReader is an optional extension of DocumentReader: per-page OCR
+// text in page order. When the reader implements it, extraction chunks on
+// page boundaries, tells the model the page numbers and verifies that each
+// quote lies on its claimed page_no. Readers without it keep working on the
+// concatenated OCRText (page checks are then skipped).
+type PageTextReader interface {
+	OCRPages(ctx context.Context, docID uuid.UUID) ([]domain.PageText, error)
+}
+
 // Schema is the extraction schema snapshot the prompts are built from.
 type Schema struct {
-	ID                 uuid.UUID
-	Name               string
-	Version            int
-	JSONSchema         map[string]any
-	RequiredFields     []string
-	FieldHints         map[string]string
-	DocTypes           []string
+	ID                  uuid.UUID
+	Name                string
+	Version             int
+	JSONSchema          map[string]any
+	RequiredFields      []string
+	FieldHints          map[string]string
+	DocTypes            []string
 	ConfidenceThreshold float64
 }
 
@@ -62,15 +74,15 @@ type ExtractionStore interface {
 
 // ExtractionRow is one extractions upsert.
 type ExtractionRow struct {
-	DocumentID       uuid.UUID
-	SchemaID         uuid.UUID
-	Fields           map[string]domain.FieldValue
+	DocumentID        uuid.UUID
+	SchemaID          uuid.UUID
+	Fields            map[string]domain.FieldValue
 	OverallConfidence float64
-	Model            string
-	Status           string // pending_review | approved | auto_approved | superseded
-	AutoApproved     bool
-	PromptTokens     int
-	CompletionTokens int
+	Model             string
+	Status            string // pending_review | approved | auto_approved | superseded
+	AutoApproved      bool
+	PromptTokens      int
+	CompletionTokens  int
 }
 
 // ReviewTaskRow is one review_tasks insert.
@@ -84,6 +96,26 @@ type ReviewTaskRow struct {
 // CaseLinker attaches the document to a case (registry module owns SQL).
 type CaseLinker interface {
 	LinkCase(ctx context.Context, q postgres.Querier, docID uuid.UUID, fields map[string]domain.FieldValue) (caseID uuid.UUID, indexed bool, err error)
+}
+
+// RegistryKey identifies the registry (Excel import) case row an extraction
+// is cross-checked against. Empty members are not used. The adapter matches
+// on CaseNumber first, then on ApplicantBIN + ContractNo (a BIN alone is
+// ambiguous: one applicant may file several cases).
+type RegistryKey struct {
+	CaseNumber   string
+	ApplicantBIN string
+	ContractNo   string
+}
+
+// RegistryLookup is the optional registry cross-check port (WP-X X.3). It
+// returns the matched case as schema-shaped values (keys are extraction
+// field names: case_number, applicant {name, bin}, counterparty, contract_no,
+// contract_date, outcome, filed_at ...; dates ISO). found is false when no
+// unambiguous case matches, or when the only evidence would be this
+// document's own earlier extraction. A nil port disables the cross-check.
+type RegistryLookup interface {
+	LookupRegistry(ctx context.Context, docID uuid.UUID, key RegistryKey) (values map[string]any, found bool, err error)
 }
 
 // JobPayload is the shared worker payload for classify/extract jobs.

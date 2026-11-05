@@ -148,3 +148,31 @@ tasks:
   docker:build:
     desc: Build the runtime image
     cmds: ["docker build -f deploy/docker/Dockerfile --target runtime -t docarchive:dev ."]
+
+  ci:
+    desc: Run the CI checks locally (gofmt, vet, tests, web typecheck and vitest)
+    cmds:
+      - test -z "$(gofmt -l internal cmd test eval)"
+      - go vet ./...
+      - go test -race -count=1 ./...
+      - cmd: npx tsc --noEmit
+        dir: web
+      - cmd: npx vitest run
+        dir: web
+
+  eval:gate:
+    desc: Score predictions against the golden set and gate vs the baseline (exit 1 on regression)
+    vars:
+      PREDICTIONS: '{{.PREDICTIONS | default "reports/predictions.json"}}'
+      MAX_DROP: '{{.MAX_DROP | default "2"}}'
+      MIN_PRECISION: '{{.MIN_PRECISION | default "0.95"}}'
+    cmds:
+      - go run ./eval/cmd/evalrunner --golden eval/golden/v1 --predictions {{.PREDICTIONS}} --baseline reports/eval-baseline.json --max-drop {{.MAX_DROP}} --min-precision {{.MIN_PRECISION}} --samples-out reports/eval-samples.json --out reports/eval-latest.json
+
+  bench:
+    desc: Pipeline benchmark against a running stack (API=http://localhost:8080 N=20; creds via BENCH_* env)
+    vars:
+      API: '{{.API | default "http://localhost:8080"}}'
+      N: '{{.N | default "20"}}'
+    cmds:
+      - go run ./cmd/bench --api {{.API}} --synth {{.N}} --json reports/bench-latest.json

@@ -21,6 +21,7 @@ var _ application.LLMClient = (*Client)(nil)
 //   - vLLM/OpenAI json_schema:  {type: "json_schema", json_schema: {name, schema, strict}}
 //   - plain json_object servers ignore the unknown "json_schema" member and
 //     fall back to unconstrained JSON (validation still runs downstream).
+//
 // Timeout 3m from config.LLM.Timeout.
 // ONE inline retry on truncated JSON, then the job fails retriable.
 type Client struct {
@@ -50,7 +51,13 @@ type chatRequest struct {
 
 // responseFormat builds the response_format member: schema-guided
 // json_schema when the caller supplies a JSON schema, plain json_object
-// otherwise (devmock, Ollama, older servers).
+// otherwise (devmock, Ollama, older servers). The schema is the REPLY schema
+// built by the application (per-field {value, confidence, page_no, quote}
+// wrappers, or the merged {doc_type, confidence, fields} envelope), never the
+// raw extraction schema, which describes bare values and would force the
+// wrong shape under guided decoding (WP-X X.4). Note: the wrappers leave
+// optional members (confidence, page_no) out of "required"; vLLM accepts
+// that, while OpenAI's strict mode would demand every property be required.
 func responseFormat(schema map[string]any) map[string]any {
 	if len(schema) == 0 {
 		return map[string]any{"type": "json_object"}
@@ -66,7 +73,7 @@ func responseFormat(schema map[string]any) map[string]any {
 }
 
 type chatChoice struct {
-	Index        int `json:"index"`
+	Index        int    `json:"index"`
 	FinishReason string `json:"finish_reason"`
 	Message      struct {
 		Role    string `json:"role"`
@@ -75,8 +82,8 @@ type chatChoice struct {
 }
 
 type chatResponse struct {
-	ID      string `json:"id"`
-	Model   string `json:"model"`
+	ID      string       `json:"id"`
+	Model   string       `json:"model"`
 	Choices []chatChoice `json:"choices"`
 	Usage   *struct {
 		PromptTokens     int `json:"prompt_tokens"`

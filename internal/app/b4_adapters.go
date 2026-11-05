@@ -10,12 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	extractiondomain "docarchive/internal/modules/extraction/domain"
 	ingestjobs "docarchive/internal/modules/ingest/transport/jobs"
 	ocrapp "docarchive/internal/modules/ocr/application"
 	registryapp "docarchive/internal/modules/registry/application"
 	registryinfra "docarchive/internal/modules/registry/infrastructure"
 	reviewapp "docarchive/internal/modules/review/application"
-	extractiondomain "docarchive/internal/modules/extraction/domain"
 	"docarchive/internal/platform/postgres"
 	"docarchive/internal/platform/queue"
 	"docarchive/internal/platform/storage"

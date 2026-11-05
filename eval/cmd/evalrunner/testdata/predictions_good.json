@@ -1,0 +1,20 @@
+{
+  "clean-001": {
+    "ocr_text": "Дело № KZ-2024-001 от 01.03.2024 БИН 123456789012 сумма 1500,50 дата 2024-03-01",
+    "fields": {
+      "case_number": {"value": "KZ-2024-001", "confidence": 0.98, "quote": "Дело № KZ-2024-001"},
+      "bin": {"value": "123456789012", "confidence": 0.97, "quote": "БИН 123456789012"},
+      "amount": {"value": "1500,50", "confidence": 0.95, "quote": "сумма 1500,50"},
+      "date": {"value": "2024-03-01", "confidence": 0.6, "quote": "дата 2024-03-01", "needs_review": true}
+    }
+  },
+  "noisy-001": {
+    "ocr_text": "Дело KZ-2024-002 БИН 210987654321 сумма 20 дата 2024-04-15",
+    "fields": {
+      "case_number": {"value": "KZ-2024-002", "confidence": 0.9, "quote": "Дело KZ-2024-002"},
+      "bin": {"value": "210987654321", "confidence": 0.92, "quote": "БИН 210987654321"},
+      "amount": {"value": 20, "confidence": 0.9, "quote": "сумма 20"},
+      "date": {"value": "2024-04-16", "confidence": 0.55, "quote": "дата 2024-04-15", "needs_review": true}
+    }
+  }
+}

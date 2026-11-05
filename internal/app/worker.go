@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	auditmod "docarchive/internal/modules/audit"
 	"docarchive/internal/modules/extraction/application"
 	extractioninfra "docarchive/internal/modules/extraction/infrastructure"
 	ingestjobs "docarchive/internal/modules/ingest/transport/jobs"
@@ -12,7 +13,6 @@ import (
 	ocrinfra "docarchive/internal/modules/ocr/infrastructure"
 	"docarchive/internal/modules/registry"
 	registryinfra "docarchive/internal/modules/registry/infrastructure"
-	auditmod "docarchive/internal/modules/audit"
 	"docarchive/internal/platform/queue"
 )
 
@@ -46,16 +46,39 @@ func runWorker(ctx context.Context, d Deps, mode Mode) error {
 
 	switch mode {
 	case ModeWorkerOCR:
-		pre := ocrapp.NewPreprocessService(ocrDocs, ocrPages, ocrObjs)
+		rasterDPI, textLayerMin := ocrinfra.RasterSettingsFromEnv()
+		pre := ocrapp.NewPreprocessService(ocrDocs, ocrPages, ocrObjs,
+			ocrapp.WithRasterizer(ocrinfra.NewRasterizer(d.Cfg.OCR.BaseURL, d.Cfg.OCR.Timeout)),
+			ocrapp.WithRasterDPI(rasterDPI), ocrapp.WithTextLayerMinChars(textLayerMin))
 		r.Handle(queue.KindPreprocess, pre.Handle)
 		primary := selectOCRPrimary(d.Cfg.OCR.Backend, d.Cfg.OCR.BaseURL, d.Cfg.OCR.Timeout)
 		fallback := ocrinfra.NewTesseract(d.Cfg.OCR.BaseURL, d.Cfg.OCR.Timeout)
-		ocrSvc := ocrapp.NewOCRService(ocrDocs, ocrPages, ocrObjs, primary, fallback, d.Cfg.Worker.Concurrency)
+		ocrSvc := ocrapp.NewOCRService(ocrDocs, ocrPages, ocrObjs, primary, fallback, d.Cfg.Worker.ConcurrencyFor("ocr"))
 		r.Handle(queue.KindOCR, ocrSvc.Handle)
 	case ModeWorkerLLM:
-		classify := application.NewClassifyService(extRepo, llm, extRepo)
+		calibration, err := extractioninfra.LoadCalibrationFile(d.Cfg.Extract.CalibrationFile)
+		if err != nil {
+			return err // misconfigured calibration: refuse to route on it
+		}
+		extractOpts := []application.ExtractOption{
+			application.WithChunkConcurrency(d.Cfg.Extract.ChunkConcurrency),
+			application.WithGroundingMinRatio(d.Cfg.Extract.GroundingMinRatio),
+			application.WithCalibration(calibration),
+		}
+		if d.Cfg.Extract.RegistryCrossCheck {
+			extractOpts = append(extractOpts,
+				application.WithRegistryLookup(registryLookupAdapter{db: d.Pool}, d.Cfg.Extract.RegistryBonus))
+		}
+		if calibration != nil {
+			d.Log.Info("extraction calibration enabled", "file", d.Cfg.Extract.CalibrationFile, "fields", len(calibration.Fields))
+		}
+		extract := application.NewExtractService(extRepo, llm, extRepo, linkCaseAdapter{}, d.Cfg.Review.ConfidenceThreshold, extractOpts...)
+		var classifyOpts []application.ClassifyOption
+		if d.Cfg.Extract.MergeClassify {
+			classifyOpts = append(classifyOpts, application.WithMergedExtract(extract))
+		}
+		classify := application.NewClassifyService(extRepo, llm, extRepo, classifyOpts...)
 		r.Handle(queue.KindClassify, classify.Handle)
-		extract := application.NewExtractService(extRepo, llm, extRepo, linkCaseAdapter{}, d.Cfg.Review.ConfidenceThreshold)
 		r.Handle(queue.KindExtract, extract.Handle)
 		r.Handle(queue.KindLinkCase, linkCaseAdapter{}.Handle)
 		r.Handle(queue.KindExport, reg.ExportJobHandler().HandleExport)

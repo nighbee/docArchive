@@ -12,6 +12,33 @@ import type { components } from '../../api/schema';
 
 type Extraction = components['schemas']['Extraction'];
 type DocPage = components['schemas']['DocumentPage'];
+type TaskT = components['schemas']['ReviewTask'];
+type CaseT = components['schemas']['Case'];
+type DocT = components['schemas']['Document'];
+
+const UNCERTAIN_BELOW = 0.85; // matches confidenceTone 'success' threshold
+const PREFETCH_STALE_MS = 30_000;
+
+function isEmptyValue(v: unknown) {
+  return v == null || v === '';
+}
+
+function sameValue(a: unknown, b: unknown) {
+  return String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+}
+
+/** True while the user is typing in a form control (letter shortcuts must not fire). */
+function isTypingTarget(t: EventTarget | null) {
+  if (!(t instanceof HTMLElement)) return false;
+  const tag = t.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable;
+}
+
+/** Layout-independent letter: physical key (works on the Cyrillic layout), falling back to key. */
+function letterOf(e: KeyboardEvent) {
+  if (e.code && e.code.startsWith('Key')) return e.code.slice(3);
+  return e.key.length === 1 ? e.key.toUpperCase() : '';
+}
 
 const BIN_RE = /^\d{12}$/;
 
@@ -73,6 +100,62 @@ export default function WorkScreen() {
   });
   const extraction = extrQ.data;
 
+  // W.3: registry (Excel) value, fetched lazily via document -> case; any failure degrades to "no registry data".
+  const docQ = useQuery({
+    queryKey: ['document', task?.document_id],
+    queryFn: () => api.get<DocT>(`/documents/${task?.document_id}`),
+    enabled: !!task?.document_id && !!extraction,
+    retry: false,
+  });
+  const caseId = docQ.data?.case_id ?? undefined;
+  const caseQ = useQuery({
+    queryKey: ['case', caseId],
+    queryFn: () => api.get<CaseT>(`/cases/${caseId}`),
+    enabled: !!caseId,
+    retry: false,
+  });
+  const registryFields = caseQ.data?.fields;
+
+  // W.2: find the next open task and prefetch its task + extraction + first page while the operator works.
+  const nextQ = useQuery({
+    queryKey: ['review-next', taskId],
+    queryFn: async () => {
+      const r = await api.get<{ items: Array<{ id: string }> }>('/review-tasks', { params: { query: { status: 'open' } } });
+      return r.items.find((x) => x.id !== taskId)?.id ?? null;
+    },
+    enabled: !!taskId && !!extraction,
+    staleTime: PREFETCH_STALE_MS,
+    retry: false,
+  });
+  const nextId = nextQ.data ?? null;
+  useEffect(() => {
+    if (!nextId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const nt = await qc.fetchQuery({
+          queryKey: ['review-task', nextId],
+          queryFn: () => api.get<TaskT>(`/review-tasks/${nextId}`),
+          staleTime: PREFETCH_STALE_MS,
+        });
+        if (cancelled) return;
+        await Promise.all([
+          qc.prefetchQuery({
+            queryKey: ['extraction', nt.extraction_id],
+            queryFn: () => api.get<Extraction>(`/documents/${nt.document_id}/extraction`),
+            staleTime: PREFETCH_STALE_MS,
+          }),
+          qc.prefetchQuery({
+            queryKey: ['page', nt.document_id, 1],
+            queryFn: () => api.get<DocPage>(`/documents/${nt.document_id}/pages/1`),
+            staleTime: PREFETCH_STALE_MS,
+          }),
+        ]);
+      } catch { /* prefetch is best-effort */ }
+    })();
+    return () => { cancelled = true; };
+  }, [nextId, qc]);
+
   const [pageNo, setPageNo] = useState(1);
   const pageQ = useQuery({
     queryKey: ['page', task?.document_id, pageNo],
@@ -106,16 +189,33 @@ export default function WorkScreen() {
     sessionStorage.setItem(`draft:${taskId}`, JSON.stringify({ edits, missingOk, comment }));
   }, [taskId, edits, missingOk, comment]);
 
-  // keyboard: [ ] pages, Ctrl+Enter approve
+  // keyboard: [ ] pages, Ctrl+Enter approve, S skip, N/P next/prev uncertain field, G jump to source page.
+  // Plain letters are ignored while typing; Alt+letter works everywhere; Escape leaves the input.
   const approveRef = useRef<() => void>(() => {});
+  const skipRef = useRef<() => void>(() => {});
+  const focusUncertainRef = useRef<(dir: 1 | -1) => void>(() => {});
+  const jumpRef = useRef<() => void>(() => {});
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === '[') setPageNo((p) => Math.max(1, p - 1));
-      if (e.key === ']') setPageNo((p) => p + 1);
+      const typing = isTypingTarget(e.target);
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         approveRef.current();
+        return;
       }
+      if (e.key === 'Escape' && typing) {
+        (e.target as HTMLElement).blur();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) return;
+      if (!typing && e.key === '[') setPageNo((p) => Math.max(1, p - 1));
+      if (!typing && e.key === ']') setPageNo((p) => p + 1);
+      if (typing !== e.altKey) return; // typing needs Alt; otherwise Alt must be absent
+      const l = letterOf(e);
+      if (l === 'S') { e.preventDefault(); skipRef.current(); }
+      else if (l === 'N') { e.preventDefault(); focusUncertainRef.current(1); }
+      else if (l === 'P') { e.preventDefault(); focusUncertainRef.current(-1); }
+      else if (l === 'G') { e.preventDefault(); jumpRef.current(); }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -161,6 +261,30 @@ export default function WorkScreen() {
       }
     }
   }
+  async function advance() {
+    // fresh list (the queue may have changed); data for the likely next task is already prefetched.
+    const next = await api.get<{ items: Array<{ id: string }>; next_cursor: string | null }>('/review-tasks', {
+      params: { query: { status: 'open' } },
+    });
+    const nxt = next.items.find((x) => x.id !== taskId);
+    navigate(nxt ? `/review/${nxt.id}` : '/review');
+  }
+  const advanceRef = useRef(advance);
+  advanceRef.current = advance;
+  const skip = useCallback(async () => {
+    if (!taskId) return;
+    try {
+      await api.post(`/review-tasks/${taskId}/release`);
+      qc.invalidateQueries({ queryKey: ['review-task', taskId] });
+      await advanceRef.current();
+    } catch (e) {
+      toasts.push(e instanceof ApiError ? e.code : 'Skip failed', 'danger');
+    }
+  }, [taskId, qc, toasts]);
+  useEffect(() => {
+    skipRef.current = () => void skip();
+  }, [skip]);
+
   const approve = useCallback(async () => {
     if (!taskId) return;
     if (missingRequired.length > 0) {
@@ -171,19 +295,52 @@ export default function WorkScreen() {
       await api.post(`/review-tasks/${taskId}/approve`, { missing_ok: missingOk, comment: comment || null });
       sessionStorage.removeItem(`draft:${taskId}`);
       toasts.push(t('work.approved'), 'success');
-      // auto-advance: claim next open
-      const next = await api.get<{ items: Array<{ id: string }>; next_cursor: string | null }>('/review-tasks', {
-        params: { query: { status: 'open' } },
-      });
-      const nxt = next.items.find((x) => x.id !== taskId);
-      navigate(nxt ? `/review/${nxt.id}` : '/review');
+      await advanceRef.current();
     } catch (e) {
       toasts.push(e instanceof ApiError && e.status === 422 ? 'required_fields_missing' : 'Approve failed', 'danger');
     }
-  }, [taskId, missingRequired, missingOk, comment, navigate, t, toasts]);
+  }, [taskId, missingRequired, missingOk, comment, t, toasts]);
   useEffect(() => {
     approveRef.current = approve;
   }, [approve]);
+
+  const fieldRowsRef = useRef<HTMLElement | null>(null);
+  const uncertainNames = useMemo(() => {
+    if (!extraction) return [] as string[];
+    return Object.entries(extraction.fields)
+      .filter(([k, f]) => {
+        if (missingOk.includes(k)) return false;
+        const cur = edits[k] ?? f.value;
+        if (k in edits && !isEmptyValue(cur)) return false; // operator already resolved it
+        return isEmptyValue(cur) || f.confidence < UNCERTAIN_BELOW || f.status === 'low_confidence';
+      })
+      .map(([k]) => k);
+  }, [extraction, edits, missingOk]);
+  useEffect(() => {
+    focusUncertainRef.current = (dir) => {
+      if (!extraction || uncertainNames.length === 0) return;
+      const all = Object.keys(extraction.fields);
+      const start = activeField ? all.indexOf(activeField) : -1;
+      const base = start === -1 ? (dir === 1 ? -1 : 0) : start;
+      let target: string | undefined;
+      for (let i = 1; i <= all.length; i++) {
+        const idx = (base + dir * i + all.length * 2) % all.length;
+        if (uncertainNames.includes(all[idx]!)) { target = all[idx]; break; }
+      }
+      if (!target) return;
+      const row = fieldRowsRef.current?.querySelector<HTMLElement>(`[data-field="${CSS.escape(target)}"]`);
+      row?.querySelector<HTMLElement>('input:not([type=checkbox]), select')?.focus();
+      setActiveField(target);
+      const src = extraction.fields[target]?.source;
+      if (src) setPageNo(src.page_no);
+    };
+    jumpRef.current = () => {
+      const src = activeField ? extraction?.fields[activeField]?.source : undefined;
+      if (src) setPageNo(src.page_no);
+      const bbox = document.querySelector<HTMLElement>('.scan-view .bbox');
+      bbox?.scrollIntoView?.({ block: 'center' });
+    };
+  }, [extraction, uncertainNames, activeField]);
 
   if (taskQ.isError) return <main className="page"><ErrorState error={taskQ.error} /></main>;
   if (!task || !extraction) return <main className="page"><div className="skeleton" role="status" /></main>;
@@ -196,6 +353,12 @@ export default function WorkScreen() {
     <main className="page">
       <Link to="/review">{t('queue.title')}</Link>
       <h1>{t('work.title')}</h1>
+      <div className="shortcut-hints" role="note" aria-label={t('work.shortcuts.title')} style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: '0.85em' }}>
+        {(['approve', 'skip', 'next', 'prev', 'jump', 'pages'] as const).map((k) => (
+          <span key={k}><kbd>{t(`work.shortcuts.${k}.key`)}</kbd> {t(`work.shortcuts.${k}.label`)}</span>
+        ))}
+        <span>{t('work.shortcuts.typingHint')}</span>
+      </div>
       {missingRequired.length > 0 && (
         <div className="banner banner-warn" role="alert">required_fields_missing: {missingRequired.join(', ')}</div>
       )}
@@ -258,7 +421,7 @@ export default function WorkScreen() {
           </details>
         </section>
 
-        <section className="fields-pane" aria-label={t('work.fields')}>
+        <section className="fields-pane" aria-label={t('work.fields')} ref={fieldRowsRef}>
           <div className="toolbar">
             <button className="btn" onClick={claim}>{t('work.claim')}</button>
             <button className="btn" onClick={release}>{t('work.release')}</button>
@@ -267,9 +430,13 @@ export default function WorkScreen() {
           </div>
           {Object.entries(extraction.fields).map(([name, f]) => {
             const val = (edits[name] ?? f.value) as unknown;
+            const reg = registryFields?.[name]?.value ?? (f as { registry_value?: unknown }).registry_value;
+            const discrepancy = !isEmptyValue(reg) && !sameValue(reg, val);
             return (
               <div
                 key={name}
+                data-field={name}
+                data-uncertain={uncertainNames.includes(name) || undefined}
                 className="field-row"
                 onMouseEnter={() => {
                   setActiveField(name);
@@ -286,6 +453,13 @@ export default function WorkScreen() {
                   <FieldStatusChip status={f.status} />
                 </div>
                 <FieldEditor name={name} value={val} onChange={(v) => setEdits((e) => ({ ...e, [name]: v }))} />
+                {discrepancy && (
+                  <div className="registry-diff" role="group" aria-label={t('work.registry.title')} style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                    <span>{t('work.registry.extracted')}: <strong data-testid={`extracted-${name}`}>{String(val ?? '') || '—'}</strong></span>
+                    <span>{t('work.registry.registry')}: <strong data-testid={`registry-${name}`}>{String(reg)}</strong></span>
+                    <button className="btn" onClick={() => setEdits((e) => ({ ...e, [name]: reg }))}>{t('work.registry.use')}</button>
+                  </div>
+                )}
                 {f.source && (
                   <button className="btn" onClick={() => setPageNo(f.source!.page_no)}>
                     “{f.source.quote}” → p.{f.source.page_no}

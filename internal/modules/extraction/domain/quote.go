@@ -19,7 +19,7 @@ func IsValidDocType(docType string) bool {
 	return false
 }
 
-// NormalizeQuote collapses whitespace, unifies quotes («»""'' to "),
+// NormalizeQuote collapses whitespace, unifies quotes («»""” to "),
 // and case-folds for names. Shared with the future eval harness: quote
 // grounding compares normalized LLM quotes against normalized OCR text.
 func NormalizeQuote(s string) string {

@@ -32,11 +32,11 @@ func (h *Handler) Register(r fiber.Router) {
 }
 
 type webhookResponse struct {
-	ID                 string   `json:"id"`
-	URL                string   `json:"url"`
-	Events             []string `json:"events"`
+	ID                 string    `json:"id"`
+	URL                string    `json:"url"`
+	Events             []string  `json:"events"`
 	CreatedAt          time.Time `json:"created_at"`
-	LastDeliveryStatus *int     `json:"last_delivery_status"`
+	LastDeliveryStatus *int      `json:"last_delivery_status"`
 }
 
 func toResponse(w *webhookdomain.Webhook) webhookResponse {

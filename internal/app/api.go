@@ -119,7 +119,7 @@ func runAPI(ctx context.Context, d Deps) error {
 			payload := map[string]any{
 				"id": e.ID.String(), "document_id": e.DocumentID.String(),
 				"schema": map[string]any{"id": e.SchemaID.String(), "name": e.SchemaName, "version": e.SchemaVersion},
-				"model": e.Model, "overall_confidence": e.OverallConfidence,
+				"model":  e.Model, "overall_confidence": e.OverallConfidence,
 				"status": e.Status, "fields": fields,
 				"created_at": e.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 			}

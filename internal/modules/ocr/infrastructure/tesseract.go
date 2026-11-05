@@ -20,7 +20,7 @@ var _ application.Recognizer = (*Tesseract)(nil)
 // It runs when paddle 5xxes or returns mean confidence < 0.5.
 // Wire contract matches deploy/compose/ocr/server.py (frozen):
 //
-//	POST /predict-tesseract?lang=kaz  {"image_b64": "<base64 png/jpg>"}
+//	POST /predict-tesseract?lang=kaz  {"image_b64": "<base64 png/jpg of ONE page>"}
 //	-> {"text": str, "boxes": [[x1,y1,x2,y2]...], "lang": str, "engine": "tesseract-{lang}"}
 type Tesseract struct {
 	baseURL string

@@ -3,43 +3,98 @@
   "uid": "docarchive-pipeline",
   "timezone": "utc",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "panels": [
     {
-      "title": "Queue depth by kind (jobs_queued)",
+      "title": "Pipeline funnel: auto-approved vs review (per 15m)",
       "type": "timeseries",
       "datasource": "Prometheus",
-      "targets": [{ "expr": "sum(jobs_queued) by (kind)", "legendFormat": "{{kind}}" }]
+      "targets": [
+        { "expr": "sum(rate(docarchive_extraction_routing_total{outcome=\"auto_approved\"}[15m]))", "legendFormat": "auto_approved" },
+        { "expr": "sum(rate(docarchive_extraction_routing_total{outcome=\"review\"}[15m]))", "legendFormat": "review" }
+      ]
     },
     {
-      "title": "Running by kind (jobs_running)",
-      "type": "timeseries",
+      "title": "Auto-approved share (1h)",
+      "type": "stat",
       "datasource": "Prometheus",
-      "targets": [{ "expr": "sum(jobs_running) by (kind)", "legendFormat": "{{kind}}" }]
+      "fieldConfig": { "defaults": { "unit": "percentunit" } },
+      "targets": [
+        { "expr": "sum(increase(docarchive_extraction_routing_total{outcome=\"auto_approved\"}[1h])) / clamp_min(sum(increase(docarchive_extraction_routing_total[1h])), 1)", "legendFormat": "auto-approved" }
+      ]
     },
     {
-      "title": "Failed rate (dead-letter signal)",
+      "title": "Review reasons (per hour)",
       "type": "timeseries",
       "datasource": "Prometheus",
-      "targets": [{ "expr": "sum(rate(jobs_failed_total[15m])) by (kind)", "legendFormat": "{{kind}}" }]
+      "targets": [
+        { "expr": "sum(increase(docarchive_extraction_routing_total{outcome=\"review\"}[1h])) by (reason)", "legendFormat": "{{reason}}" }
+      ]
     },
     {
-      "title": "Step duration p50/p95 (step_duration_seconds)",
+      "title": "OCR seconds per page p50/p95 by engine",
       "type": "timeseries",
       "datasource": "Prometheus",
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(docarchive_ocr_page_seconds_bucket[5m])) by (engine, le))", "legendFormat": "p50 {{engine}}" },
+        { "expr": "histogram_quantile(0.95, sum(rate(docarchive_ocr_page_seconds_bucket[5m])) by (engine, le))", "legendFormat": "p95 {{engine}}" }
+      ]
+    },
+    {
+      "title": "LLM call latency p50/p95 by kind",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(docarchive_llm_call_seconds_bucket[5m])) by (kind, le))", "legendFormat": "p50 {{kind}}" },
+        { "expr": "histogram_quantile(0.95, sum(rate(docarchive_llm_call_seconds_bucket[5m])) by (kind, le))", "legendFormat": "p95 {{kind}}" }
+      ]
+    },
+    {
+      "title": "LLM tokens/s by kind and direction",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        { "expr": "sum(rate(docarchive_llm_tokens_total[5m])) by (kind, direction)", "legendFormat": "{{kind}} {{direction}}" }
+      ]
+    },
+    {
+      "title": "Queue: enqueue rate and running jobs by kind",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [
+        { "expr": "sum(rate(jobs_queued_total[5m])) by (kind)", "legendFormat": "enqueued/s {{kind}}" },
+        { "expr": "sum(jobs_running) by (kind)", "legendFormat": "running {{kind}}" }
+      ]
+    },
+    {
+      "title": "Failed jobs rate by kind (dead-letter signal)",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [
+        { "expr": "sum(rate(jobs_failed_total[15m])) by (kind)", "legendFormat": "{{kind}}" }
+      ]
+    },
+    {
+      "title": "Step duration p50/p95 by kind",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": { "defaults": { "unit": "s" } },
       "targets": [
         { "expr": "histogram_quantile(0.50, sum(rate(step_duration_seconds_bucket[5m])) by (kind, le))", "legendFormat": "p50 {{kind}}" },
         { "expr": "histogram_quantile(0.95, sum(rate(step_duration_seconds_bucket[5m])) by (kind, le))", "legendFormat": "p95 {{kind}}" }
       ]
     },
     {
-      "title": "Extraction confidence avg 1d",
+      "title": "Extraction confidence avg",
       "type": "timeseries",
       "datasource": "Prometheus",
-      "targets": [{ "expr": "avg_over_time(extraction_confidence_avg_1d[1d])" }]
+      "targets": [{ "expr": "extraction_confidence_avg", "legendFormat": "avg" }]
     },
     {
-      "title": "Review queue size / review time",
+      "title": "Review queue size / review time p95",
       "type": "timeseries",
       "datasource": "Prometheus",
       "targets": [

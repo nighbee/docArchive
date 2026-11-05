@@ -6,11 +6,17 @@
 //	POST /ocr                  returns fixed recognized text with line bboxes
 //	POST /predict              alias of /ocr (Paddle wire: JSON body in,
 //	                           lines+bboxes JSON out)
+//	POST /rasterize            OCR-service page render contract: returns one
+//	                           small, page-distinct PNG per requested page
+//	                           (page count from /Type/Page markers for PDF,
+//	                           1 for TIFF) and no text layer, so CI exercises
+//	                           the per-page OCR path
 //
 // Error injection for contract tests via DEVMOCK_FAIL:
 //
 //	""            healthy (default)
 //	"ocr500"      POST /ocr and POST /predict return 500
+//	"raster500"   POST /rasterize returns 500
 //	"llm_truncate" POST /v1/chat/completions returns cut JSON `{"case_number":`
 //	"slow"        sleep 2s before every response
 //
@@ -54,6 +60,14 @@ func main() {
 	}
 	slow := fail == "slow"
 
+	mux := newMux(fail, extraction, slow)
+
+	log.Printf("devmock listening on %s (DEVMOCK_FAIL=%q)", addr, fail)
+	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+// newMux builds the devmock routes (split out of main for tests).
+func newMux(fail, extraction string, slow bool) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		maybeSlow(w, slow)
@@ -98,9 +112,15 @@ func main() {
 		}
 		writeOCR(w)
 	})
-
-	log.Printf("devmock listening on %s (DEVMOCK_FAIL=%q)", addr, fail)
-	log.Fatal(http.ListenAndServe(addr, mux))
+	mux.HandleFunc("POST /rasterize", func(w http.ResponseWriter, r *http.Request) {
+		maybeSlow(w, slow)
+		if fail == "raster500" {
+			http.Error(w, "injected rasterize failure", http.StatusInternalServerError)
+			return
+		}
+		handleRasterize(w, r)
+	})
+	return mux
 }
 
 func writeOCR(w http.ResponseWriter) {

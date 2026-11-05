@@ -85,7 +85,7 @@ func (h *Handler) listCases(c *fiber.Ctx) error {
 		Outcome: c.Query("outcome"), Circumstance: c.Query("circumstance"),
 		ApplicantBIN: c.Query("applicant_bin"), CounterpartyBIN: c.Query("counterparty_bin"),
 		Counterparty: c.Query("counterparty"),
-		FiledFrom: filedFrom, FiledTo: filedTo, HasMissing: hasMissing,
+		FiledFrom:    filedFrom, FiledTo: filedTo, HasMissing: hasMissing,
 		Sort: c.Query("sort"), Limit: limit, Cursor: c.Query("cursor"),
 	})
 	if err != nil {
@@ -208,10 +208,10 @@ func (h *Handler) statsSummary(c *fiber.Ctx) error {
 
 func (h *Handler) createExport(c *fiber.Ctx) error {
 	var req struct {
-		Format     string         `json:"format"`
-		Filters    map[string]any `json:"filters"`
-		Columns    []string       `json:"columns"`
-		IncludeLinks *bool        `json:"include_source_links"`
+		Format       string         `json:"format"`
+		Filters      map[string]any `json:"filters"`
+		Columns      []string       `json:"columns"`
+		IncludeLinks *bool          `json:"include_source_links"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return kernel.BadRequest("invalid JSON body")
@@ -269,7 +269,7 @@ func exportStatus(db string) string {
 func toCaseSummary(k *domain.Case) fiber.Map {
 	return fiber.Map{
 		"id": k.ID.String(), "case_number": k.CaseNumber,
-		"filed_at": formatDate(k.FiledAt),
+		"filed_at":  formatDate(k.FiledAt),
 		"applicant": toOrg(k.Applicant), "counterparty": toOrg(k.Counterparty),
 		"contract": fiber.Map{
 			"number": k.Contract.Number, "date": strOrNil(k.Contract.Date),
@@ -277,7 +277,7 @@ func toCaseSummary(k *domain.Case) fiber.Map {
 		},
 		"circumstance": k.Circumstance, "outcome": strOrEmpty(k.Outcome),
 		"documents_count": k.DocumentsCount,
-		"completeness": k.Completeness(nil),
+		"completeness":    k.Completeness(nil),
 	}
 }
 

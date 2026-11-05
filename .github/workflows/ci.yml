@@ -1,0 +1,141 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go (fmt, build, vet, lint, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt check
+        run: test -z "$(gofmt -l internal cmd test eval)" || { gofmt -l internal cmd test eval; exit 1; }
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest
+          args: --config .golangci.yml
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+  integration:
+    name: Integration (PostgreSQL + MinIO)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: docarchive
+          POSTGRES_USER: docarchive
+          POSTGRES_PASSWORD: docarchive
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U docarchive -d docarchive"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://docarchive:docarchive@localhost:5432/docarchive?sslmode=disable
+      TEST_MINIO_ENDPOINT: localhost:9000
+      TEST_MINIO_ACCESS: minioadmin
+      TEST_MINIO_SECRET: minioadmin
+      TEST_MINIO_BUCKET: docarchive-test
+      TEST_MINIO_SSL: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Start MinIO
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=minioadmin \
+            -e MINIO_ROOT_PASSWORD=minioadmin \
+            minio/minio:latest server /data
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:9000/minio/health/live; then exit 0; fi
+            sleep 2
+          done
+          docker logs minio
+          exit 1
+
+      - name: Apply migrations
+        run: go tool -modfile=tools/go.mod goose -dir migrations postgres "$DATABASE_URL" up
+
+      - name: Integration tests
+        run: go test -tags integration -count=1 ./test/integration/...
+
+  web:
+    name: Web (typecheck, vitest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npx vitest run
+
+  scripts:
+    name: Shell scripts (syntax, shellcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: bash -n
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+
+      - name: shellcheck
+        run: shellcheck -S error scripts/*.sh
+
+  compose:
+    name: Compose config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate pilot compose
+        run: >-
+          docker compose
+          -f deploy/compose/docker-compose.yml
+          -f deploy/compose/docker-compose.pilot.yml
+          --env-file deploy/envs/pilot-cpu.env.example
+          config -q

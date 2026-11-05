@@ -63,16 +63,16 @@ type CaseFilter struct {
 
 // PatchCaseInput is one PATCH /cases/{id} call.
 type PatchCaseInput struct {
-	CaseID    uuid.UUID
-	IfMatch   int
-	ActorID   uuid.UUID
-	Fields    map[string]any
+	CaseID  uuid.UUID
+	IfMatch int
+	ActorID uuid.UUID
+	Fields  map[string]any
 }
 
 // CaseService serves cases list/get/patch + completeness.
 type CaseService struct {
-	repo CaseRepository
-	pool TxBeginner
+	repo  CaseRepository
+	pool  TxBeginner
 	audit Auditor
 }
 
@@ -239,12 +239,12 @@ type StatsRepository interface {
 
 // StatsSummary mirrors openapi StatsSummary.
 type StatsSummary struct {
-	Period          map[string]string `json:"period"`
-	Totals          map[string]int    `json:"totals"`
-	ByPeriod        []map[string]any  `json:"by_period"`
-	TopCounterparties []map[string]any `json:"top_counterparties"`
-	TopCircumstances  []map[string]any `json:"top_circumstances"`
-	Pipeline        map[string]int    `json:"pipeline"`
+	Period            map[string]string `json:"period"`
+	Totals            map[string]int    `json:"totals"`
+	ByPeriod          []map[string]any  `json:"by_period"`
+	TopCounterparties []map[string]any  `json:"top_counterparties"`
+	TopCircumstances  []map[string]any  `json:"top_circumstances"`
+	Pipeline          map[string]int    `json:"pipeline"`
 }
 
 // NewStatsService wires stats with a 60s in-memory cache.

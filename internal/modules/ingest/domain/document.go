@@ -35,11 +35,11 @@ const (
 type DocType string
 
 const (
-	DocTypeContract      DocType = "contract"
-	DocTypeApplication   DocType = "application"
-	DocTypeConclusion    DocType = "conclusion"
+	DocTypeContract       DocType = "contract"
+	DocTypeApplication    DocType = "application"
+	DocTypeConclusion     DocType = "conclusion"
 	DocTypeCorrespondence DocType = "correspondence"
-	DocTypeOther         DocType = "other"
+	DocTypeOther          DocType = "other"
 )
 
 // ValidDocType reports whether d is a known DocType.

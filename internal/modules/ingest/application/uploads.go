@@ -35,12 +35,12 @@ type ObjectStore interface {
 // Stateless tickets (HMAC) — no new tables; complete() re-verifies signature,
 // expiry, batch binding and MinIO presence before inserting rows.
 type UploadService struct {
-	batches   BatchRepository
-	docs      DocumentRepository
-	pool      postgres.Querier
-	objs      ObjectStore
-	enqueuer  func(ctx context.Context, q postgres.Querier, kind queue.Kind, payload any, dedup string) error
-	hmac      []byte
+	batches  BatchRepository
+	docs     DocumentRepository
+	pool     postgres.Querier
+	objs     ObjectStore
+	enqueuer func(ctx context.Context, q postgres.Querier, kind queue.Kind, payload any, dedup string) error
+	hmac     []byte
 
 	auditPool postgres.Beginner
 	audit     auditlog.WriteFunc
@@ -57,12 +57,12 @@ func (s *UploadService) WithAudit(pool postgres.Beginner, w auditlog.WriteFunc) 
 
 // UploadDeps wires the uploads use case.
 type UploadDeps struct {
-	Batches  BatchRepository
-	Docs     DocumentRepository
-	Pool     postgres.Querier
-	Objects  ObjectStore
-	HMACKey  []byte
-	Enqueue  func(ctx context.Context, q postgres.Querier, kind queue.Kind, payload any, dedup string) error
+	Batches BatchRepository
+	Docs    DocumentRepository
+	Pool    postgres.Querier
+	Objects ObjectStore
+	HMACKey []byte
+	Enqueue func(ctx context.Context, q postgres.Querier, kind queue.Kind, payload any, dedup string) error
 }
 
 // NewUploadService wires uploads.
@@ -518,13 +518,13 @@ func (s *UploadService) storeMultipart(ctx context.Context, batchID uuid.UUID, f
 			ct = sniffContentType(name)
 		}
 		if !domain.AllowedContentTypes[ct] {
-			return nil, kernel.UnsupportedMediaType("unsupported file type: "+name)
+			return nil, kernel.UnsupportedMediaType("unsupported file type: " + name)
 		}
 		if f.Size <= 0 || f.Size > domain.MaxFileBytes {
-			return nil, kernel.PayloadTooLarge("file exceeds 200 MiB: "+name)
+			return nil, kernel.PayloadTooLarge("file exceeds 200 MiB: " + name)
 		}
 		if int64(len(f.Body)) != f.Size {
-			return nil, kernel.BadRequest("body size mismatch: "+name)
+			return nil, kernel.BadRequest("body size mismatch: " + name)
 		}
 		sum := sha256.Sum256(f.Body)
 		sha := hex.EncodeToString(sum[:])

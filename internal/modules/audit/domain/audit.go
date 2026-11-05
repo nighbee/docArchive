@@ -11,15 +11,15 @@ import (
 // Entry is one audit row. Diff carries field names + old/new values only —
 // never document text or file bytes (spec §13.1).
 type Entry struct {
-	ID        int64
-	At        time.Time
-	ActorID   *uuid.UUID
+	ID         int64
+	At         time.Time
+	ActorID    *uuid.UUID
 	ActorLogin string
-	Action    string
-	Entity    string
-	EntityID  string
-	Diff      map[string]any
-	IP        string
+	Action     string
+	Entity     string
+	EntityID   string
+	Diff       map[string]any
+	IP         string
 }
 
 // Filter scopes the audit-log list query.

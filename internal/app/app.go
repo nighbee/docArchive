@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"docarchive/internal/platform/config"
+	"docarchive/internal/platform/httpserver"
 	"docarchive/internal/platform/postgres"
 	"docarchive/internal/platform/queue"
 	"docarchive/internal/platform/storage"
@@ -60,13 +61,29 @@ func Run(ctx context.Context, mode Mode, cfg config.Config, log *slog.Logger) er
 	}
 	d := Deps{Cfg: cfg, Log: log, Pool: pool, Storage: st, Queue: queue.New(pool, cfg.Worker.MaxAttempts)}
 
+	// Queue metrics were never reported before: nothing installed the hooks.
+	queue.SetHooks(queue.Hooks{
+		Enqueued:  httpserver.ObserveEnqueue,
+		Claimed:   httpserver.ObserveClaim,
+		JobDone:   httpserver.ObserveJobDone,
+		JobDead:   httpserver.ObserveJobDead,
+		Reclaimed: httpserver.ObserveReclaimed,
+	})
+
 	switch mode {
 	case ModeAPI:
 		return runAPI(ctx, d)
-	case ModeWorkerOCR, ModeWorkerLLM:
+	case ModeWorkerOCR, ModeWorkerLLM, ModeScheduler:
+		// These modes have no HTTP API; expose /metrics for Prometheus.
+		go func() {
+			if err := httpserver.ServeMetrics(ctx, cfg.HTTP.Addr); err != nil {
+				log.Error("metrics server stopped", "err", err)
+			}
+		}()
+		if mode == ModeScheduler {
+			return runScheduler(ctx, d)
+		}
 		return runWorker(ctx, d, mode)
-	case ModeScheduler:
-		return runScheduler(ctx, d)
 	case ModeAll:
 		return runAll(ctx, d)
 	default:

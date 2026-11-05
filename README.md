@@ -17,7 +17,7 @@ API: Go (Fiber), воркеры OCR/LLM, PostgreSQL + MinIO, очередь в P
 - Review: claim/lease/release, approve с обновлением реестра, provenance полей.
 - Auth: локальные пользователи + LDAP, JWT (Ed25519) + ротация refresh, API-ключи, RBAC/скоупы, блокировка 423.
 - Схемы извлечения с версионированием, `response_format: json_schema` при наличии схемы (`json_object` fallback).
-- OCR-контракт: `POST /predict` (Paddle) + `POST /predict-tesseract?lang=` — совпадает с `deploy/compose/ocr/server.py`; выбор primary — `OCR_BACKEND=paddle|devmock`.
+- OCR-контракт: `POST /rasterize` (PDF/TIFF → настоящие PNG по страницам через PyMuPDF/Pillow + текстовый слой PDF) + `POST /predict` (Paddle, одна страница) + `POST /predict-tesseract?lang=` — совпадает с `deploy/compose/ocr/server.py` (полный контракт в его docstring) и `cmd/devmock`; выбор primary — `OCR_BACKEND=paddle|devmock`. Preprocess пишет `pages/<doc>/<n>.png` и `pages/<doc>/manifest.json`; OCR распознаёт страницу n только по её PNG. Страницы PDF с текстовым слоем ≥ `OCR_TEXT_LAYER_MIN_CHARS` (40, `0` — выкл.) берутся без OCR (`engine: "pdf-text"`); DPI рендера — `OCR_RASTER_DPI` (300).
 - KZ-интерфейс: все 4 неймспейса переведены, паритет ru/kz проверяет тест.
 - Бэкап/restore: `scripts/backup.sh` (PG + MinIO + manifest) + `restore.sh --from`; шифрование — LUKS2 на хосте (runbook).
 

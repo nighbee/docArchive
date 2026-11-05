@@ -60,21 +60,21 @@ var AllowedExportColumns = []string{
 
 // CreateExportInput is one POST /exports call.
 type CreateExportInput struct {
-	Format     string
-	Filters    map[string]any
-	Columns    []string
-	ActorID    uuid.UUID
-	IdemKey    string
+	Format  string
+	Filters map[string]any
+	Columns []string
+	ActorID uuid.UUID
+	IdemKey string
 }
 
 // ExportService serves exports.
 type ExportService struct {
-	repo   ExportRepository
-	cases  CaseRepository
-	pool   TxBeginner
-	queue  Enqueuer
-	store  ObjectStore
-	audit  Auditor
+	repo    ExportRepository
+	cases   CaseRepository
+	pool    TxBeginner
+	queue   Enqueuer
+	store   ObjectStore
+	audit   Auditor
 	linkTTL time.Duration
 }
 
@@ -347,8 +347,8 @@ func projectRow(cols []string, c *domain.Case) map[string]string {
 		"counterparty_name": counterparty, "counterparty_bin": counterpartyBIN,
 		"contract_no": c.Contract.Number, "contract_date": contractDate,
 		"contract_subject": c.Contract.Subject, "circumstance": c.Circumstance,
-		"outcome": c.Outcome,
-		"completeness": fmt.Sprintf("%.2f", c.Completeness(nil)),
+		"outcome":            c.Outcome,
+		"completeness":       fmt.Sprintf("%.2f", c.Completeness(nil)),
 		"source_document_id": "", "field_status": "",
 	}
 	row := make(map[string]string, len(cols))

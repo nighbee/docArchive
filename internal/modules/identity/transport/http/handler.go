@@ -151,10 +151,10 @@ func (h *Handler) me(c *fiber.Ctx) error {
 }
 
 type createUserRequest struct {
-	Login     string `json:"login"`
-	FullName  string `json:"full_name"`
-	Role      string `json:"role"`
-	Provider  string `json:"provider"`
+	Login    string `json:"login"`
+	FullName string `json:"full_name"`
+	Role     string `json:"role"`
+	Provider string `json:"provider"`
 }
 
 func (h *Handler) listUsers(c *fiber.Ctx) error {

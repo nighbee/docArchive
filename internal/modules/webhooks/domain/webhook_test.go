@@ -22,7 +22,7 @@ func TestNewWebhookValidation(t *testing.T) {
 		isProd bool
 	}{
 		{"empty url", func(i *NewWebhookInput) { i.URL = "" }, true},
-		{"relative url", func(i *NewWebhookInput) { i.URL = "/hooks"; }, true},
+		{"relative url", func(i *NewWebhookInput) { i.URL = "/hooks" }, true},
 		{"ftp scheme", func(i *NewWebhookInput) { i.URL = "ftp://x/y" }, true},
 		{"http in prod rejected", func(i *NewWebhookInput) { i.URL = "http://10.0.0.5/hook" }, true},
 		{"no events", func(i *NewWebhookInput) { i.Events = nil }, true},

@@ -690,7 +690,7 @@ func TestStoreZipArchiveHappyPath(t *testing.T) {
 	b.Grouping = domain.GroupByFolder
 	svc, _, _, _, ec := newUploadServiceHarness(b)
 	body := buildZip(t, map[string][]byte{
-		"1245-21/договор.pdf": zipPDF,
+		"1245-21/договор.pdf":   zipPDF,
 		"1245-21/заявление.jpg": zipJPG,
 	})
 	res, err := svc.StoreZipArchive(context.Background(), b.ID, "scans.zip", body)
@@ -713,8 +713,8 @@ func TestStoreZipArchiveSkipsBadMembers(t *testing.T) {
 	svc, _, _, _, _ := newUploadServiceHarness(b)
 	body := buildZip(t, map[string][]byte{
 		"ok.pdf":      zipPDF,
-		"notes.txt":   zipNote,       // magic sniff rejects (extension ignored)
-		"../evil.pdf": zipPDF,        // Zip-Slip rejected
+		"notes.txt":   zipNote,                                             // magic sniff rejects (extension ignored)
+		"../evil.pdf": zipPDF,                                              // Zip-Slip rejected
 		"nested.zip":  buildZip(t, map[string][]byte{"inner.pdf": zipPDF}), // no recursion
 	})
 	res, err := svc.StoreZipArchive(context.Background(), b.ID, "mixed.zip", body)

@@ -109,8 +109,8 @@ type idTestLDAP struct{}
 func (idTestLDAP) Authenticate(context.Context, string, string) (string, []string, error) {
 	return "", nil, nil
 }
-func (idTestLDAP) Enabled() bool                            { return false }
-func (idTestLDAP) RoleForGroups([]string) domain.Role       { return domain.RoleOperator }
+func (idTestLDAP) Enabled() bool                      { return false }
+func (idTestLDAP) RoleForGroups([]string) domain.Role { return domain.RoleOperator }
 
 type idTestKeyStore struct{}
 

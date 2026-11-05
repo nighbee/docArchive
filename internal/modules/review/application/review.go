@@ -92,11 +92,11 @@ type CorrectField struct {
 
 // ApproveInput is one POST /review-tasks/{id}/approve call.
 type ApproveInput struct {
-	TaskID   uuid.UUID
-	ActorID  uuid.UUID
-	IsAdmin  bool
+	TaskID    uuid.UUID
+	ActorID   uuid.UUID
+	IsAdmin   bool
 	MissingOK []string
-	Comment  string
+	Comment   string
 }
 
 // Service orchestrates the review queue.

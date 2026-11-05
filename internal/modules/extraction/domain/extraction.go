@@ -21,11 +21,11 @@ type FieldSource struct {
 
 // Statuses for extracted fields.
 const (
-	StatusExtracted    = "extracted"
-	StatusLowConf      = "low_confidence"
-	StatusMissing      = "missing"
-	StatusCorrected    = "corrected"
-	StatusConfirmed    = "confirmed"
+	StatusExtracted = "extracted"
+	StatusLowConf   = "low_confidence"
+	StatusMissing   = "missing"
+	StatusCorrected = "corrected"
+	StatusConfirmed = "confirmed"
 )
 
 // ValidOutcomes mirrors the openapi Outcome enum.

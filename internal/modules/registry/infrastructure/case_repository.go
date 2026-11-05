@@ -245,7 +245,7 @@ func (r *CaseRepository) provenance(ctx context.Context, caseID uuid.UUID) map[s
 			continue
 		}
 		var fields map[string]struct {
-			Value  any `json:"value"`
+			Value  any    `json:"value"`
 			Status string `json:"status"`
 			Source *struct {
 				PageNo *int `json:"page_no"`

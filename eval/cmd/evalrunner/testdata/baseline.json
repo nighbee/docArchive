@@ -1,0 +1,53 @@
+{
+  "schema": "",
+  "model": "",
+  "llm_url": "",
+  "golden_dir": "testdata/golden",
+  "golden_docs": 2,
+  "accuracy": 0.875,
+  "review_rate": 0.25,
+  "auto_approved_precision": 1,
+  "hallucination_rate": 0,
+  "counts": {
+    "labeled_fields": 8,
+    "correct": 7,
+    "predicted": 8,
+    "needs_review": 2,
+    "auto_approved": 6,
+    "auto_approved_correct": 6,
+    "grounded_checked": 8,
+    "hallucinated": 0
+  },
+  "fields": [
+    {
+      "name": "amount",
+      "accuracy": 1,
+      "total": 2,
+      "matched": 2,
+      "confidence_avg": 0.925
+    },
+    {
+      "name": "bin",
+      "accuracy": 1,
+      "total": 2,
+      "matched": 2,
+      "confidence_avg": 0.945
+    },
+    {
+      "name": "case_number",
+      "accuracy": 1,
+      "total": 2,
+      "matched": 2,
+      "confidence_avg": 0.94
+    },
+    {
+      "name": "date",
+      "accuracy": 0.5,
+      "total": 2,
+      "matched": 1,
+      "confidence_avg": 0.575
+    }
+  ],
+  "regressed": false,
+  "created_at": "2026-11-04T19:07:11Z"
+}

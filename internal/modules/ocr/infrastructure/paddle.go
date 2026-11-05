@@ -42,6 +42,10 @@ type paddleLine struct {
 // paddleResponse mirrors POST {baseURL}/predict and the tesseract
 // /predict-tesseract route: lines with bboxes, or flat {text, boxes} plus
 // {confidence, lang, engine}. Both are accepted; lines win when present.
+// deploy/compose/ocr/server.py /predict returns both (lines carry the
+// per-line Paddle confidence, so the <0.5 fallback rule sees real numbers);
+// /predict-tesseract returns the flat shape only. The request image_b64 is
+// always ONE page (pages/{doc}/{n}.png); see rasterizer.go for PDF/TIFF.
 type paddleResponse struct {
 	Lines      []paddleLine `json:"lines"`
 	Text       string       `json:"text"`

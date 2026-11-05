@@ -9,9 +9,9 @@ import (
 )
 
 type stubRecognizer struct {
-	name string
-	res  domain.PageResult
-	err  error
+	name  string
+	res   domain.PageResult
+	err   error
 	calls int
 }
 

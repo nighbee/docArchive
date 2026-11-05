@@ -17,10 +17,10 @@ import (
 )
 
 type Client struct {
-	mc      *minio.Client
-	bucket  string
-	putTTL  time.Duration
-	getTTL  time.Duration
+	mc     *minio.Client
+	bucket string
+	putTTL time.Duration
+	getTTL time.Duration
 }
 
 func New(cfg config.S3) (*Client, error) {

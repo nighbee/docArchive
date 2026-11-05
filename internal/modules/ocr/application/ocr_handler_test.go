@@ -161,7 +161,8 @@ func TestOCRHandleUnreadableMarksFailed(t *testing.T) {
 
 func TestOCRHandlePageCap(t *testing.T) {
 	ctx := context.Background()
-	// 305-page PDF: capping at maxOCRPages (300) must bound goroutines/rows.
+	// 305-page PDF (legacy path: no manifest, per-page blobs present):
+	// capping at maxOCRPages (300) must bound goroutines/rows.
 	var sb strings.Builder
 	sb.WriteString("%PDF-1.4\n")
 	for i := 0; i < 305; i++ {
@@ -171,6 +172,9 @@ func TestOCRHandlePageCap(t *testing.T) {
 	docID := uuid.New()
 	objs := newStubPreObjectStore()
 	objs.blobs["raw-key"] = raw
+	for n := 1; n <= 305; n++ {
+		objs.blobs[pageImageKey(docID, n)] = []byte{byte(n)}
+	}
 	docs := &stubPreDocStore{key: "raw-key", contentType: "application/pdf", raw: raw}
 	pages := &stubPrePageStore{}
 	// Atomic counter: 300 concurrent Recognize calls race a plain ++.

@@ -3,8 +3,10 @@
 #
 # Layout:
 #   GET  /health   -> "ok" (compose + K8s probes)
-#   POST /predict  -> { image_b64 | image_url } -> { text, boxes, lang } (contract TBD with backend B3)
+#   POST /rasterize -> PDF/TIFF original -> per-page PNGs (+ PDF text layer), PyMuPDF
+#   POST /predict  -> { image_b64 | image_url | pdf_b64+page } -> { lines, confidence, text, boxes, lang }
 #   POST /predict-tesseract?lang=kaz -> Tesseract fallback path
+#   Full contract: docstring of server.py. Render DPI default: OCR_RASTER_DPI=300.
 #
 # GPU for OCR is explicitly NOT in MVP (CPU PaddleOCR per infra plan S11).
 # If backend needs `ocrmypdf`/OpenCV preprocessing binaries that distroless
@@ -14,7 +16,7 @@
 # Models are downloaded at BUILD time so the offline bundle stays air-gapped.
 
 FROM python:3.11-slim-bookworm AS base
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 OCR_RASTER_DPI=300
 WORKDIR /srv/ocr
 
 # System deps: OpenCV runtime libs + Tesseract with rus/eng/kaz data.
@@ -32,6 +34,7 @@ RUN pip install --no-cache-dir \
       "fastapi==0.115.4" \
       "uvicorn[standard]==0.32.1" \
       "pillow==11.0.0" \
+      "pymupdf==1.28.2" \
       "opencv-python-headless==4.10.0.84"
 
 # Bake PaddleOCR detection+recognition models for ru/en at build time.

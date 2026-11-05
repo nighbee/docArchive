@@ -14,9 +14,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"docarchive/internal/kernel"
-	"docarchive/internal/platform/postgres"
 	reviewapp "docarchive/internal/modules/review/application"
 	reviewinfra "docarchive/internal/modules/review/infrastructure"
+	"docarchive/internal/platform/postgres"
 	"docarchive/test/integration/support"
 )
 

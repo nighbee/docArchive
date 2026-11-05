@@ -68,7 +68,7 @@ func (h *Handler) list(c *fiber.Ctx) error {
 	for _, e := range entries {
 		items = append(items, fiber.Map{
 			"id": e.ID, "at": e.At,
-			"actor": fiber.Map{"id": e.ActorID, "login": e.ActorLogin},
+			"actor":  fiber.Map{"id": e.ActorID, "login": e.ActorLogin},
 			"action": e.Action, "entity": e.Entity, "entity_id": e.EntityID,
 			"diff": e.Diff, "ip": e.IP,
 		})

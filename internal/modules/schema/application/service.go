@@ -19,7 +19,7 @@ type SchemaRepository interface {
 	MaxVersion(ctx context.Context, name string) (int, error)
 	Create(ctx context.Context, s *domain.Schema) error
 	Get(ctx context.Context, id uuid.UUID) (*domain.Schema, error) // kernel.ErrNotFound if absent
-	List(ctx context.Context, limit int) ([]domain.Schema, error) // newest first
+	List(ctx context.Context, limit int) ([]domain.Schema, error)  // newest first
 	Activate(ctx context.Context, id uuid.UUID) (*domain.Schema, error)
 }
 
